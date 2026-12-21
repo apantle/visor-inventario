@@ -389,6 +389,7 @@ function renderLoadUndo(){
 }
 function commitPendingLoad(){
  if(!pendingLoad||!pendingLoad.rows.length)return;const c=pendingLoad,msg=$('#loadMsg');
+ const cutoffField=$('#reportCutoff')?.value||'';c.cutoff=/^\d{4}-\d{2}-\d{2}$/.test(cutoffField)?cutoffField:'';
  if(loadUndo){msg.className='msg err';msg.textContent='Primero acepta o deshaz la carga anterior.';return}
  let old;try{const raw=localStorage.getItem(LS.d);old=raw===null?null:JSON.parse(raw);if(old&&!Array.isArray(old.rows))throw Error('inválido')}catch(e){msg.className='msg err';msg.textContent='No pude respaldar los datos actuales; no se reemplazaron.';return}
  const next={ts:new Date().toISOString(),label:c.label,cutoff:c.cutoff||null};
