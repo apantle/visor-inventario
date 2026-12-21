@@ -80,7 +80,9 @@ cuenta1	aclaraciones	BANCO-7BN	Saldos A	1</pre>
       <label class="btn">Subir archivo (.xlsx, .csv)<input type="file" id="file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden></label>
       <button class="btn" id="btnExample">Cargar datos de ejemplo</button>
       <button class="btn" id="btnWipe">Borrar datos cargados</button>
+      <button class="btn danger" id="btnWipeAll">Borrar datos locales de la app</button>
     </div>
+    <div class="msg">Borrar datos locales elimina el inventario, las observaciones y los filtros de este navegador. No afecta otros dispositivos ni otras aplicaciones. Cierra otras pestañas de este visor antes de borrar.</div>
     <div class="msg" id="loadMsg"></div>
   </div>
 </details>
@@ -561,7 +563,7 @@ function renderObs(){
   box.innerHTML=list.length?list.map(n=>`<div class="nitem"><div class="meta"><span class="badge ${n.tipo==='ubicacion'?'info':'plain'}">${n.tipo==='ubicacion'?'Ubicación':'Búsqueda'}</span><span>${esc(fdate(n.ts))}</span></div><div class="key">${esc(n.clave)}</div><div class="txt" style="white-space:pre-wrap;word-break:break-word">${esc(n.texto)}</div><div class="row"><button class="btn sm" data-go="${esc(n.id)}">Ver en inventario</button><button class="btn sm" data-del="${esc(n.id)}">Eliminar</button></div></div>`).join(''):'<div class="empty">Aún no hay observaciones.</div>';
 }
 
-function renderAll(){renderStatus();renderChips();renderNoteBox();renderResults();renderReport();renderObs();persist()}
+function renderAll(save=true){renderStatus();renderChips();renderNoteBox();renderResults();renderReport();renderObs();if(save)persist()}
 function renderFiltered(){limit=60;renderNoteBox();renderResults();renderReport();persist()}
 
 function setInputs(){
@@ -583,25 +585,50 @@ async function copy(text){
 /* ---------- eventos ---------- */
 $('#btnLoad').addEventListener('click',()=>{const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} applyLoaded(parseText(t),'pegado')});
 $('#file').addEventListener('change',async e=>{
-  const f=e.target.files[0]; if(!f) return;
+  const f=e.target.files[0]; if(!f) return; const generation=loadGeneration;
   const msg=$('#loadMsg'); msg.className='msg'; msg.textContent='Leyendo archivo…';
   try{
     if(!window.XLSX) throw new Error('No se pudo cargar el lector de Excel; pega las filas en su lugar.');
-    const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+    const bytes=await f.arrayBuffer(); if(generation!==loadGeneration) return;
+    const wb=XLSX.read(bytes,{type:'array'});
     const name=wb.SheetNames.find(n=>/existencias/i.test(n))||wb.SheetNames[0];
     applyLoaded(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name);
-  }catch(err){msg.className='msg err';msg.textContent='Error al leer el archivo: '+err.message}
+  }catch(err){if(generation===loadGeneration){msg.className='msg err';msg.textContent='Error al leer el archivo: '+err.message}}
   e.target.value='';
 });
 async function loadExample(){
-  const msg=$('#loadMsg');
+  const msg=$('#loadMsg'), generation=loadGeneration;
   try{
     const r=await fetch('datos-ejemplo.csv'); if(!r.ok) throw new Error('HTTP '+r.status);
-    applyLoaded(parseText(await r.text()),'ejemplo');
-  }catch(err){msg.className='msg err';msg.textContent='No se pudieron cargar los datos de ejemplo: '+err.message}
+    const text=await r.text(); if(generation!==loadGeneration) return;
+    applyLoaded(parseText(text),'ejemplo');
+  }catch(err){if(generation===loadGeneration){msg.className='msg err';msg.textContent='No se pudieron cargar los datos de ejemplo: '+err.message}}
 }
 $('#btnExample').addEventListener('click',loadExample);
 $('#btnFillEx').addEventListener('click',()=>{$('#paste').value=$('#exLayout').textContent;$('#paste').focus()});
+// Incrementa al borrar para ignorar lecturas de archivos o ejemplos aún en curso.
+let loadGeneration=0;
+$('#btnWipeAll').addEventListener('click',()=>{
+  if(!confirm('Se borrarán de este navegador el inventario, todas las observaciones y los filtros guardados de esta aplicación. No se pueden recuperar. Cierra las otras pestañas del visor antes de continuar. ¿Quieres borrarlos?')) return;
+  loadGeneration++;
+  let ok=true;
+  try{
+    // No usar localStorage.clear(): el dominio puede alojar otras aplicaciones.
+    const legacy=new Set(['inv.datos.v1','inv.notas.v1','inv.filtros.v1']);
+    const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i))
+      .filter(k=>k&&(k.startsWith('visorinv.')||legacy.has(k)));
+    for(const k of keys){try{localStorage.removeItem(k)}catch(e){ok=false}}
+  }catch(e){ok=false}
+  rows=[];meta=null;notas=[];F=defaultF();tab='inv';view='ubic';limit=60;forced=null;
+  drafts={};exp.clear();showAll=false;skuSort='az';undo=null;index();
+  $('#paste').value='';$('#file').value='';$('#obsSearch').value='';$('#impText').value='';
+  $('#impBox').hidden=true;$('#impMsg').textContent='';$('#undoBar').hidden=true;
+  $('#cbText').value='';$('#cbBox').hidden=true;
+  setInputs();renderAll(false);
+  const msg=$('#loadMsg');msg.className=ok?'msg':'msg err';
+  msg.textContent=ok?'Datos locales de la aplicación borrados en este navegador.':'No se pudieron borrar todos los datos locales. Revisa el almacenamiento del navegador.';
+  toast(msg.textContent);
+});
 $('#btnWipe').addEventListener('click',()=>{
   const b=$('#btnWipe');
   if(!b._arm){b._arm=1;b.textContent='¿Seguro? Pulsa otra vez';setTimeout(()=>{b._arm=0;b.textContent='Borrar datos cargados'},3000);return}
@@ -674,8 +701,7 @@ function boot(d){
   const sf=store.get(LS.f)||{};
   F={...defaultF(),...(d.F||sf.F||{})}; tab=d.tab||sf.tab||'inv'; view=d.view||sf.view||'ubic'; drafts=d.drafts||{}; showAll=!!(d.showAll??sf.showAll); skuSort=d.skuSort||sf.skuSort||'az';
   if(rows.length) $('#loader').open=false;
-  setInputs(); renderAll();
-  if(!rows.length) loadExample();
+  setInputs(); renderAll(false);
 }
 const hot=window.claude?.hot;
 try{hot?.snapshot?.(()=>({F,tab,view,drafts,showAll,skuSort}))}catch(e){}
