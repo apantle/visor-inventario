@@ -1,0 +1,6 @@
+Cuenta,Ubicación,SKU,Almacén,Cantidad
+cuenta-demo-a,MA01A1,DEMO-001,Saldos demo A,4
+cuenta-demo-b,MA01A1,DEMO-002,Saldos demo B,2
+cuenta-demo-a,MA01A2,DEMO-001,Saldos demo A,3
+cuenta-demo-b,MRS02B3,DEMO-003,Garantía demo,1
+cuenta-demo-a,MP34A1,DEMO-004,Saldos demo A,2

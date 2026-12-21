@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor de inventario por ubicación</title>
+<meta name="claude:search" content="Visor de inventario de almacén: carga un reporte de existencias por ubicación (pegado desde Excel o archivo CSV/XLSX), filtra por ubicación y SKU con búsqueda parcial, resalta ubicaciones con mezcla de almacenes o cuentas y genera reportes por cuenta. Permite guardar observaciones ligadas a una ubicación o a una búsqueda en el almacenamiento local del dispositivo. Interfaz sobria, tipo tabla de control, en español. Incluye un reporte de ejemplo precargado, vista por SKU y detección de ubicaciones dudosas.">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1d2320;--mut:#66706b;--line:#dcdad2;--acc:#0b6b57;--accink:#fff;--warnbg:#fff1d6;--warn:#8a5a00;--infobg:#e1ecfa;--info:#1d4f8f;--bad:#a3261d;--soft:#eeece5;--badbg:#fde3e0}
+@media (prefers-color-scheme:dark){:root{--bg:#14181a;--card:#1d2326;--ink:#e8ece9;--mut:#9aa5a0;--line:#2d3639;--acc:#3fc1a2;--accink:#06251d;--warnbg:#3b2e10;--warn:#f0c36a;--infobg:#172a40;--info:#8fb8ee;--bad:#ff8a80;--soft:#252d30;--badbg:#3d1a17}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:14px 14px 80px}
+button,input,select,textarea{font:inherit;color:inherit}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<div style="background:#fff1d6;color:#4e3700;border:1px solid #d5ab4e;border-radius:8px;padding:10px;margin-bottom:12px"><strong>Demostración pública:</strong> los datos de ejemplo son ficticios. No subas información sensible desde dispositivos compartidos. Los datos y observaciones quedan en este navegador; no se sincronizan. Esta versión no incluye todas las correcciones del roadmap.</div>
+
+<style>
+.top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+.top h1{font-size:20px;margin:0}
+.stat{color:var(--mut);font-size:13px}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 12px;cursor:pointer;min-height:38px}
+.btn:hover{border-color:var(--acc)}
+.btn.pri{background:var(--acc);color:var(--accink);border-color:var(--acc);font-weight:600}
+.btn.sm{padding:4px 9px;min-height:30px;font-size:13px}
+.btn.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:14px;z-index:9;max-width:90vw}
+</style>
+<div class="top">
+  <h1>Visor de inventario por ubicación</h1>
+  <div class="stat" id="status">Sin datos cargados</div>
+</div>
+
+<style>
+details.load{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:12px}
+details.load>summary{cursor:pointer;padding:10px 14px;font-weight:600}
+.loadbody{padding:0 14px 14px;display:grid;gap:10px}
+.loadbody textarea{width:100%;min-height:110px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font:13px ui-monospace,Menlo,Consolas,monospace}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.msg{font-size:13px;color:var(--mut)}
+.msg.err{color:var(--bad)}
+</style>
+<details class="load" id="loader" open>
+  <summary>Cargar reporte de existencias</summary>
+  <div class="loadbody">
+    <div class="msg">Pega las filas copiadas de Excel (con encabezados Cuenta, Ubicación, SKU, Almacén, Cantidad) o sube el archivo. Sin encabezados se asume ese mismo orden de columnas. Las ubicaciones se unifican en mayúsculas (mp01a1 = MP01A1).</div>
+    <textarea id="paste" placeholder="Pega aquí desde Excel…" spellcheck="false"></textarea>
+    <div class="row">
+      <button class="btn pri" id="btnLoad">Cargar pegado</button>
+      <label class="btn">Subir archivo (.xlsx, .csv)<input type="file" id="file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden></label>
+      <button class="btn" id="btnExample">Cargar datos de ejemplo</button>
+      <button class="btn" id="btnWipe">Borrar datos cargados</button>
+    </div>
+    <div class="msg" id="loadMsg"></div>
+  </div>
+</details>
+
+<style>
+.filters{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px;display:grid;gap:10px}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.fgrid label,.chiprow>span{display:block;font-size:12px;color:var(--mut);margin-bottom:3px}
+.fgrid input,.fgrid select{width:100%;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);min-height:40px}
+.chiprow{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chiprow>span{margin:0 4px 0 0}
+.chk{display:inline-flex;gap:6px;align-items:center;font-size:14px}
+.chk input{width:18px;height:18px}
+.tabs{display:flex;gap:6px;margin:4px 0 12px;flex-wrap:wrap}
+.tabs .btn{flex:0 0 auto}
+</style>
+<div class="tabs" id="tabs">
+  <button class="btn on" data-tab="inv">Inventario</button>
+  <button class="btn" data-tab="rep">Reportes por cuenta</button>
+  <button class="btn" data-tab="obs">Observaciones <span id="obsCount"></span></button>
+</div>
+
+<section id="p-inv">
+<div class="filters">
+  <div class="fgrid">
+    <div><label for="fUbic">Ubicación (parcial; varias separadas por coma)</label><input id="fUbic" placeholder="MP01, MQS12" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
+    <div><label for="fModo">Coincidencia de ubicación</label><select id="fModo"><option value="contiene">Contiene</option><option value="empieza">Empieza con</option><option value="exacta">Exacta</option></select></div>
+    <div><label for="fSku">SKU (parcial; varios separados por coma)</label><input id="fSku" placeholder="SILLA, CAMA-13" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
+  </div>
+  <div class="chiprow"><span>Cuenta</span><span id="ctaChips"></span></div>
+  <div class="chiprow"><span>Almacén</span><span id="almChips"></span></div>
+  <div class="chiprow"><span>Tipo de ubicación</span><span id="tipoChips"></span></div>
+  <details class="rules"><summary>¿Cómo se clasifican las ubicaciones?</summary>
+    <ul>
+      <li><b>Racks válidos:</b> MA y MB (posiciones 01 a 31), MC1 y MC2 (01 a 31), MD a MP (01 a 33), MRS (01 a 19), CL (01 a 14) y MQS (secciones 01 a 33, con su esquema A/B o numerado); lado A o B; niveles 1 a 7.</li>
+      <li><b>Especiales:</b> nombres sin números (ACLARACIONES, PATIO…). No son racks.</li>
+      <li><b>Pasillo no documentado:</b> el pasillo no está en las reglas anteriores (por ejemplo MC3). Puede ser un pasillo nuevo o un error de captura.</li>
+      <li><b>Dudosas:</b> el pasillo sí está documentado, pero el formato o el rango no cumple (posición o nivel fuera de rango, formato roto, MQS con esquema distinto al de su sección).</li>
+    </ul>
+    <div>Estas reglas salen de tus notas del proyecto y pueden cambiar: están juntas en una sola función del código.</div>
+  </details>
+  <div class="chiprow">
+    <label class="chk"><input type="checkbox" id="fmAlm"> Solo ubicaciones con mezcla de almacenes</label>
+    <label class="chk"><input type="checkbox" id="fmCta"> Solo ubicaciones con mezcla de cuentas</label>
+    <button class="btn sm" id="btnClear">Limpiar filtros</button>
+  </div>
+</div>
+
+<style>
+.nb{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:10px;padding:12px;margin-bottom:12px;display:grid;gap:8px}
+.nb h2{font-size:14px;margin:0;font-weight:600}
+.nb h2 b{color:var(--acc)}
+.nb textarea{width:100%;min-height:64px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg)}
+.notelist{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.notelist li{background:var(--soft);border-radius:8px;padding:8px 10px;font-size:14px}
+.notelist .when{display:block;color:var(--mut);font-size:12px}
+.notelist .txt{white-space:pre-wrap;word-break:break-word}
+</style>
+<div class="nb" id="nb"></div>
+
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.sum{font-size:14px}
+.loc{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:10px;overflow:hidden}
+.loc.mix{border-color:var(--warn)}
+.lochead{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:9px 12px;background:var(--soft)}
+.lochead h3{margin:0;font-size:17px;letter-spacing:.3px}
+.lochead .grow{flex:1}
+.badge{font-size:12px;border-radius:999px;padding:2px 9px;white-space:nowrap}
+.badge.warn{background:var(--warnbg);color:var(--warn)}
+.badge.info{background:var(--infobg);color:var(--info)}
+.badge.plain{background:var(--card);color:var(--mut);border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px 12px;border-top:1px solid var(--line);font-size:14px}
+th{font-size:12px;color:var(--mut);font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.hid{margin:0;padding:6px 12px;font-size:12px;color:var(--mut);border-top:1px solid var(--line)}
+.tw{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow-x:auto}
+.empty{padding:28px;text-align:center;color:var(--mut);background:var(--card);border:1px dashed var(--line);border-radius:10px}
+.badge.bad{background:var(--badbg);color:var(--bad)}
+.badge.dash{border:1px dashed var(--warn);color:var(--warn)}
+.loc.dud{border-color:var(--bad)}
+.rtag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:6px;color:var(--mut);white-space:nowrap}
+.rtag.bad{color:var(--bad);border-color:var(--bad)}
+.rtag.warn{color:var(--warn);border-color:var(--warn)}
+tr.off td{opacity:.55;font-style:italic}
+.lnk{background:none;border:0;padding:6px 2px;color:var(--acc);text-decoration:underline;cursor:pointer;min-height:32px}
+.opts{justify-content:flex-start;gap:6px 18px}
+.chk select{border:1px solid var(--line);border-radius:8px;padding:6px 8px;background:var(--bg);min-height:36px}
+.btn.danger{color:var(--bad);border-color:var(--bad)}
+.rules{font-size:13px;color:var(--mut)}
+.rules summary{cursor:pointer}
+.rules ul{margin:6px 0 0;padding-left:18px}
+</style>
+<div class="bar">
+  <div class="sum" id="sum"></div>
+  <div class="row"><button class="btn sm on" data-view="ubic">Por ubicación</button><button class="btn sm" data-view="sku">Por SKU</button><button class="btn sm" data-view="tabla">Tabla plana</button></div>
+</div>
+<div class="bar opts">
+  <label class="chk" id="showAllWrap"><input type="checkbox" id="showAll"> Ver también lo que el filtro oculta de cada ubicación o SKU</label>
+  <label class="chk" id="skuSortWrap" hidden>Ordenar SKU: <select id="skuSort"><option value="az">A–Z</option><option value="disp">Más ubicaciones</option><option value="pzas">Más piezas</option></select></label>
+</div>
+<div id="results"></div>
+<div class="row" style="justify-content:center;margin-top:8px"><button class="btn" id="btnMore" hidden>Mostrar más</button></div>
+</section>
+
+<style>
+.rcard{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-bottom:12px;overflow:hidden}
+.rcard header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:10px 12px;background:var(--soft)}
+.rcard h3{margin:0;font-size:17px;text-transform:uppercase}
+.kpis{display:flex;flex-wrap:wrap;gap:8px 22px;padding:10px 12px;font-size:14px}
+.kpis b{font-size:18px;display:block;font-variant-numeric:tabular-nums}
+.kpis span{color:var(--mut);font-size:12px}
+</style>
+<section id="p-rep" hidden></section>
+
+<style>
+.tools{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px;display:grid;gap:8px}
+.tools textarea{width:100%;min-height:70px;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg);font:12px ui-monospace,Menlo,Consolas,monospace}
+.nitem{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;display:grid;gap:4px}
+.nitem .meta{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:12px;color:var(--mut)}
+.nitem .key{font-weight:600;color:var(--ink);font-size:14px;word-break:break-word}
+</style>
+<section id="p-obs" hidden>
+  <div class="tools">
+    <input id="obsSearch" placeholder="Buscar en observaciones…" style="border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);min-height:40px">
+    <div class="row">
+      <button class="btn sm" id="btnTxtNotes">Copiar como texto</button>
+      <button class="btn sm" id="btnExpNotes">Copiar todas (JSON)</button>
+      <button class="btn sm" id="btnImpToggle">Importar…</button>
+      <button class="btn sm danger" id="btnDelAll">Borrar todas (0)</button>
+    </div>
+    <div id="undoBar" hidden class="row"><span class="msg" id="undoMsg"></span><button class="btn sm" id="undoBtn">Deshacer</button><button class="btn sm" id="undoClose">Cerrar</button></div>
+    <div id="impBox" hidden class="tools" style="padding:0;border:0">
+      <textarea id="impText" placeholder="Pega aquí el JSON copiado antes" spellcheck="false"></textarea>
+      <div class="row"><button class="btn sm pri" id="btnImp">Importar y combinar</button><span class="msg" id="impMsg"></span></div>
+    </div>
+    <div class="msg">Las observaciones se guardan solo en este navegador y dispositivo. Si limpias los datos del sitio se pierden: usa «Copiar todas» como respaldo.</div>
+  </div>
+  <div id="obsList"></div>
+</section>
+
+<div id="cbBox" class="tools" hidden>
+  <div class="msg">El portapapeles no está disponible aquí: selecciona y copia este texto.</div>
+  <textarea id="cbText" readonly></textarea>
+  <div class="row"><button class="btn sm" id="cbClose">Cerrar</button></div>
+</div>
+<div id="toast" hidden></div>
+
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+(()=>{
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=s=>String(s??'').trim();
+const U=s=>norm(s).toUpperCase().replace(/\s+/g,'');
+const nf=n=>Number(n).toLocaleString('es-MX');
+const fdate=iso=>{try{return new Date(iso).toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'})}catch(e){return iso}};
+const LS={d:'inv.datos.v1',n:'inv.notas.v1',f:'inv.filtros.v1'};
+const store={
+  get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
+  set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},
+  del(k){try{localStorage.removeItem(k)}catch(e){}}
+};
+const defaultF=()=>({ubic:'',modo:'contiene',sku:'',cta:'',alm:'',tipo:'',mAlm:false,mCta:false});
+const TIPO_LABEL={rack:'racks válidos',especial:'especiales',nodoc:'pasillo no documentado',dudosa:'dudosas'};
+
+let rows=[], byLoc=new Map(), bySku=new Map(), meta=null, notas=[], F=defaultF(), tab='inv', view='ubic', limit=60, forced=null, drafts={}, exp=new Set(), showAll=false, skuSort='az', undo=null;
+
+/* ---------- carga y parseo ---------- */
+const strip=x=>norm(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+
+function parseText(t){
+  const lines=t.replace(/\r/g,'').split('\n').filter(l=>l.trim()!=='');
+  if(!lines.length) return [];
+  const sep=lines[0].includes('\t')?'\t':(lines[0].includes(';')?';':',');
+  return lines.map(l=>l.split(sep));
+}
+
+function toRows(arr){
+  let m={c:0,u:1,s:2,a:3,q:4}, start=0;
+  const h=(arr[0]||[]).map(strip);
+  if(h.some(x=>/^(cuenta|ubicacion|sku|almacen|cantidad)/.test(x))){
+    const f=re=>h.findIndex(x=>re.test(x));
+    m={c:f(/^cuenta/),u:f(/^ubicacion/),s:f(/^sku/),a:f(/^almacen/),q:f(/^(cantidad|existencia|qty)/)};
+    const miss=Object.entries({'Cuenta':m.c,'Ubicación':m.u,'SKU':m.s,'Almacén':m.a,'Cantidad':m.q}).filter(([,i])=>i<0).map(([k])=>k);
+    if(miss.length) return {error:'Faltan columnas en el encabezado: '+miss.join(', ')};
+    start=1;
+  }
+  const out=[], bad=[], canon=new Map();
+  for(let i=start;i<arr.length;i++){
+    const r=arr[i]||[];
+    if(r.every(x=>norm(x)==='')) continue;
+    const u=U(r[m.u]), s=U(r[m.s]), c=norm(r[m.c]).toLowerCase()||'(sin cuenta)', a0=norm(r[m.a]);
+    const qs=norm(r[m.q]).replace(/,/g,'');
+    const q=qs===''?NaN:Number(qs);
+    if(!u||!s||!a0||!Number.isFinite(q)){bad.push(i+1);continue}
+    const k=a0.toLowerCase(); if(!canon.has(k)) canon.set(k,a0);
+    out.push({c,u,s,a:canon.get(k),q});
+  }
+  return {rows:out,bad};
+}
+
+/* ---------- Clasificación de ubicaciones (reglas de las notas del proyecto; ajustar aquí si cambian) ---------- */
+const PAS_OK=new Set(['MA','MB','MD','ME','MF','MG','MH','MI','MJ','MK','ML','MM','MN','MO','MP','MQS','MRS','CL']);
+function classify(u){
+  const dud=why=>({t:'dudosa',why}), RACK={t:'rack'};
+  if(!/\d/.test(u)) return {t:'especial'};
+  const L=(u.match(/^[A-Z]+/)||[''])[0], rest=u.slice(L.length);
+  const chk=(pos,max,lvl,name)=>pos<1||pos>max?dud(`${name}: posición ${pos} fuera de 1–${max}`):(lvl<1||lvl>7?dud(`${name}: nivel ${lvl} fuera de 1–7`):RACK);
+  if(L==='MC'){
+    let m=rest.match(/^([12])(\d{2})([AB])(\d)$/);
+    if(m) return chk(+m[2],31,+m[4],'MC'+m[1]);
+    if(/^\d{2}[AB]\d$/.test(rest)) return dud('MC no existe: debe ser MC1 o MC2');
+    if(/^[12]/.test(rest)) return dud('formato no coincide con MC1/MC2 + 2 dígitos + lado + nivel');
+    return {t:'nodoc',why:'Pasillo MC'+(rest[0]||'')+' no documentado'};
+  }
+  if(!PAS_OK.has(L)) return {t:'nodoc',why:'Pasillo '+L+' no documentado'};
+  if(L==='MQS'){
+    const m=rest.match(/^(\d{2})(?:([AB])(\d)|P(\d))$/);
+    if(!m) return dud('MQS: formato no reconocido');
+    const sec=+m[1]; if(sec<1||sec>33) return dud(`MQS: sección ${sec} fuera de 1–33`);
+    const ab=sec<=6||sec===17, mx=sec<=16?4:sec<=29?6:8;
+    if(ab){
+      if(m[4]) return dud(`MQS${m[1]} usa A/B, no posiciones numeradas`);
+      return chk(sec,33,+m[3],'MQS');
+    }
+    if(m[4]) return (+m[4]<1||+m[4]>mx)?dud(`MQS${m[1]}: posición ${m[4]} fuera de 1–${mx}`):RACK;
+    return (+m[3]<2||+m[3]>7)?dud(`MQS${m[1]}: el piso es numerado, no ${m[2]}${m[3]}`):RACK;
+  }
+  const m=rest.match(/^(\d{2})([AB])(\d)$/);
+  if(!m) return dud(`formato no coincide con ${L} + 2 dígitos + lado + nivel`);
+  const max=L==='CL'?14:L==='MRS'?19:(L==='MA'||L==='MB')?31:33;
+  return chk(+m[1],max,+m[3],L);
+}
+
+function index(){
+  byLoc=new Map(); bySku=new Map();
+  for(const r of rows){
+    let g=byLoc.get(r.u);
+    if(!g){g={n:0,q:0,alms:new Set(),ctas:new Set(),rows:[],cls:classify(r.u)};byLoc.set(r.u,g)}
+    g.n++; g.q+=r.q; g.alms.add(r.a); g.ctas.add(r.c); g.rows.push(r);
+    let k=bySku.get(r.s);
+    if(!k){k={rows:[],q:0};bySku.set(r.s,k)}
+    k.rows.push(r); k.q+=r.q;
+  }
+}
+
+function applyLoaded(arr,label){
+  const res=toRows(arr), msg=$('#loadMsg');
+  if(res.error){msg.className='msg err';msg.textContent=res.error;return}
+  if(!res.rows.length){msg.className='msg err';msg.textContent='No encontré filas válidas.';return}
+  rows=res.rows; meta={ts:new Date().toISOString(),label};
+  index();
+  const ok=store.set(LS.d,{ts:meta.ts,label,rows:rows.map(r=>[r.c,r.u,r.s,r.a,r.q])});
+  let t=`Cargadas ${nf(rows.length)} filas en ${nf(byLoc.size)} ubicaciones.`;
+  if(res.bad.length) t+=` Se omitieron ${res.bad.length} filas inválidas (líneas ${res.bad.slice(0,8).join(', ')}${res.bad.length>8?'…':''}).`;
+  if(!ok) t+=' No se pudo guardar en este dispositivo: tendrás que volver a cargar al reabrir.';
+  msg.className=ok&&!res.bad.length?'msg':'msg err'; msg.textContent=t;
+  F=defaultF(); forced=null; limit=60; exp.clear(); setInputs(); renderAll();
+  $('#loader').open=false; toast(t);
+}
+
+/* ---------- filtros ---------- */
+const terms=s=>String(s).split(/[,;\n]+/).map(U).filter(Boolean);
+
+function filtered(){
+  const tu=terms(F.ubic), ts=terms(F.sku);
+  return rows.filter(r=>{
+    if(tu.length&&!tu.some(t=>F.modo==='empieza'?r.u.startsWith(t):F.modo==='exacta'?r.u===t:r.u.includes(t))) return false;
+    if(ts.length&&!ts.some(t=>r.s.includes(t))) return false;
+    if(F.cta&&r.c!==F.cta) return false;
+    if(F.alm&&r.a!==F.alm) return false;
+    const g=byLoc.get(r.u);
+    if(F.tipo&&g.cls.t!==F.tipo) return false;
+    if(F.mAlm&&g.alms.size<2) return false;
+    if(F.mCta&&g.ctas.size<2) return false;
+    return true;
+  });
+}
+
+function describe(f){
+  const p=[], tu=terms(f.ubic), ts=terms(f.sku);
+  if(tu.length) p.push('ubicación '+(f.modo==='empieza'?'empieza con ':f.modo==='exacta'?'= ':'contiene ')+tu.join(' | '));
+  if(ts.length) p.push('SKU contiene '+ts.join(' | '));
+  if(f.cta) p.push('cuenta '+f.cta);
+  if(f.alm) p.push('almacén '+f.alm);
+  if(f.tipo) p.push('tipo '+TIPO_LABEL[f.tipo]);
+  if(f.mAlm) p.push('mezcla de almacenes');
+  if(f.mCta) p.push('mezcla de cuentas');
+  return p.join(' · ');
+}
+
+function groupRows(fr){
+  const m=new Map();
+  for(const r of fr){
+    let g=m.get(r.u); if(!g){g={u:r.u,rows:[],q:0};m.set(r.u,g)}
+    g.rows.push(r); g.q+=r.q;
+  }
+  const arr=[...m.values()].sort((a,b)=>a.u.localeCompare(b.u,'es',{numeric:true}));
+  for(const g of arr) g.rows.sort((a,b)=>a.a.localeCompare(b.a,'es')||a.s.localeCompare(b.s,'es',{numeric:true}));
+  return arr;
+}
+
+/* ---------- observaciones ---------- */
+function target(){
+  if(forced) return forced;
+  const tu=terms(F.ubic);
+  if(tu.length===1&&byLoc.has(tu[0])&&!F.sku&&!F.cta&&!F.alm&&!F.mAlm&&!F.mCta) return {tipo:'ubicacion',clave:tu[0]};
+  const d=describe(F);
+  return d?{tipo:'busqueda',clave:d}:null;
+}
+const tkey=t=>t?t.tipo+'|'+t.clave:'';
+const notesFor=t=>t?notas.filter(n=>n.tipo===t.tipo&&n.clave===t.clave):[];
+const tlabel=t=>t.tipo==='ubicacion'?`Ubicación ${t.clave}`:`Búsqueda: ${t.clave}`;
+function saveNotes(){return store.set(LS.n,notas)}
+
+function renderNoteBox(){
+  const t=target(), nb=$('#nb');
+  if(!t){nb.innerHTML='<h2>Observaciones</h2><div class="msg">Aplica un filtro o pulsa «Observación» en una ubicación para escribir una nota ligada a ella.</div>';return}
+  const list=notesFor(t).slice().reverse();
+  nb.innerHTML=`<h2>Observación para <b>${esc(tlabel(t))}</b></h2>
+    <textarea id="nbText" placeholder="Escribe lo que viste o tienes que verificar…"></textarea>
+    <div class="row"><button class="btn pri" id="nbSave">Guardar observación</button><span class="msg" id="nbMsg"></span></div>
+    ${list.length?`<ul class="notelist">${list.map(n=>`<li><span class="txt">${esc(n.texto)}</span><span class="when">${esc(fdate(n.ts))}</span></li>`).join('')}</ul>`:''}`;
+  const ta=$('#nbText'); ta.value=drafts[tkey(t)]||'';
+  ta.addEventListener('input',()=>{drafts[tkey(t)]=ta.value});
+  $('#nbSave').addEventListener('click',()=>{
+    const texto=ta.value.trim(); if(!texto){$('#nbMsg').textContent='Escribe algo primero.';return}
+    const n={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),tipo:t.tipo,clave:t.clave,texto,ts:new Date().toISOString()};
+    if(t.tipo==='busqueda') n.filtros={...F};
+    notas.push(n); delete drafts[tkey(t)];
+    const ok=saveNotes();
+    renderNoteBox(); renderResults(); renderObs();
+    toast(ok?'Observación guardada':'No se pudo guardar en este dispositivo');
+  });
+}
+
+/* ---------- render ---------- */
+function toast(t){const e=$('#toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2200)}
+
+function renderStatus(){
+  $('#status').textContent=rows.length?`${nf(rows.length)} filas · ${nf(byLoc.size)} ubicaciones · ${meta?.label==='ejemplo'?'DATOS FICTICIOS DE EJEMPLO':'cargado '+fdate(meta?.ts)}`:'Sin datos cargados';
+  if(!rows.length) $('#loader').open=true;
+}
+
+function renderChips(){
+  const ctas=[...new Set(rows.map(r=>r.c))].sort(), alms=[...new Set(rows.map(r=>r.a))].sort((a,b)=>a.localeCompare(b,'es'));
+  const mk=(vals,key)=>['',...vals].map(v=>`<button class="btn sm ${F[key]===v?'on':''}" data-chip="${key}" data-v="${esc(v)}">${v===''?'Todas':esc(v)}</button>`).join(' ');
+  $('#ctaChips').innerHTML=mk(ctas,'cta'); $('#almChips').innerHTML=mk(alms,'alm');
+  const cnt={rack:0,especial:0,nodoc:0,dudosa:0}; for(const g of byLoc.values()) cnt[g.cls.t]++;
+  const tl=[['','Todas',byLoc.size],['rack','Racks válidos',cnt.rack],['especial','Especiales',cnt.especial],['nodoc','Pasillo no documentado',cnt.nodoc],['dudosa','Dudosas',cnt.dudosa]];
+  $('#tipoChips').innerHTML=tl.map(([v,l,n])=>`<button class="btn sm ${F.tipo===v?'on':''}" data-chip="tipo" data-v="${v}">${l} (${nf(n)})</button>`).join(' ');
+}
+
+function mixBadges(u){
+  const g=byLoc.get(u), b=[];
+  if(g.alms.size>1) b.push(`<span class="badge warn">Mezcla almacenes: ${[...g.alms].map(esc).join(' · ')}</span>`);
+  if(g.ctas.size>1) b.push(`<span class="badge info">Dos cuentas (dos sistemas): ${[...g.ctas].map(esc).join(' + ')}</span>`);
+  return b.join('');
+}
+
+function clsBadge(u){
+  const c=byLoc.get(u).cls;
+  if(c.t==='dudosa') return `<span class="badge bad">Dudosa: ${esc(c.why)}</span>`;
+  if(c.t==='nodoc') return `<span class="badge dash">${esc(c.why)}</span>`;
+  if(c.t==='especial') return '<span class="badge plain">Especial (no es rack)</span>';
+  return '';
+}
+function rtags(u){
+  const g=byLoc.get(u), c=g.cls, t=[];
+  if(c.t==='dudosa') t.push('<span class="rtag bad">dudosa</span>');
+  else if(c.t==='nodoc') t.push('<span class="rtag warn">sin documentar</span>');
+  else if(c.t==='especial') t.push('<span class="rtag">especial</span>');
+  if(g.alms.size>1) t.push('<span class="rtag warn">mezcla alm.</span>');
+  return t.join('');
+}
+const cmpAlm=(a,b)=>a.a.localeCompare(b.a,'es')||a.s.localeCompare(b.s,'es',{numeric:true})||a.c.localeCompare(b.c);
+const cmpUbi=(a,b)=>a.u.localeCompare(b.u,'es',{numeric:true})||a.c.localeCompare(b.c)||a.a.localeCompare(b.a,'es');
+function hidLine(key,hidden,isExp,what,linkOn){
+  if(hidden<=0) return '';
+  if(showAll) return `<p class="hid">Se muestran también ${hidden} fila(s) que el filtro ocultaría.</p>`;
+  return isExp
+    ? `<p class="hid">Mostrando también ${hidden} fila(s) fuera del filtro. <button class="lnk" data-exp="${esc(key)}">Ocultar lo que no coincide</button></p>`
+    : `<p class="hid">+${hidden} fila(s) de ${what} quedan fuera del filtro actual. <button class="lnk" data-exp="${esc(key)}">${linkOn}</button></p>`;
+}
+function groupBySku(fr){
+  const m=new Map();
+  for(const r of fr){let g=m.get(r.s); if(!g){g={s:r.s,rows:[],q:0,locs:new Set()};m.set(r.s,g)} g.rows.push(r); g.q+=r.q; g.locs.add(r.u)}
+  const arr=[...m.values()], az=(a,b)=>a.s.localeCompare(b.s,'es',{numeric:true});
+  if(skuSort==='disp') arr.sort((a,b)=>b.locs.size-a.locs.size||az(a,b));
+  else if(skuSort==='pzas') arr.sort((a,b)=>b.q-a.q||az(a,b));
+  else arr.sort(az);
+  return arr;
+}
+
+function renderResults(){
+  const box=$('#results'), more=$('#btnMore');
+  if(!rows.length){box.innerHTML='<div class="empty">Carga el reporte de existencias para empezar.</div>';$('#sum').textContent='';more.hidden=true;return}
+  const fr=filtered(), q=fr.reduce((s,r)=>s+r.q,0), nl=new Set(fr.map(r=>r.u)).size, ns=new Set(fr.map(r=>r.s)).size;
+  $('#sum').innerHTML=`<b>${nf(fr.length)}</b> filas · <b>${nf(nl)}</b> ubicaciones · <b>${nf(ns)}</b> SKU · <b>${nf(q)}</b> piezas`;
+  if(!fr.length){box.innerHTML='<div class="empty">Ningún registro coincide con los filtros.</div>';more.hidden=true;return}
+  const inF=new Set(fr);
+  const offTag=r=>inF.has(r)?'':'<span class="rtag">fuera del filtro</span>';
+  if(view==='tabla'){
+    const shown=fr.slice().sort((a,b)=>a.u.localeCompare(b.u,'es',{numeric:true})||a.s.localeCompare(b.s,'es',{numeric:true})).slice(0,limit*5);
+    box.innerHTML=`<div class="tw"><table><thead><tr><th>Cuenta</th><th>Ubicación</th><th>SKU</th><th>Almacén</th><th class="n">Cantidad</th></tr></thead><tbody>${shown.map(r=>`<tr><td>${esc(r.c)}</td><td>${esc(r.u)}${rtags(r.u)}</td><td>${esc(r.s)}</td><td>${esc(r.a)}</td><td class="n">${nf(r.q)}</td></tr>`).join('')}</tbody></table></div>`;
+    more.hidden=fr.length<=shown.length; return;
+  }
+  if(view==='sku'){
+    const gs=groupBySku(fr), shown=gs.slice(0,limit);
+    box.innerHTML=shown.map(g=>{
+      const full=bySku.get(g.s), key='S|'+g.s, isExp=showAll||exp.has(key), hidden=full.rows.length-g.rows.length;
+      const list=(isExp?full.rows:g.rows).slice().sort(cmpUbi);
+      const cq=new Map(); let tq=0; for(const r of list){cq.set(r.c,(cq.get(r.c)||0)+r.q); tq+=r.q}
+      const nloc=new Set(list.map(r=>r.u)).size;
+      return `<article class="loc"><div class="lochead"><h3>${esc(g.s)}</h3><span class="badge plain">${nloc} ubicaciones</span>${[...cq].map(([c,n])=>`<span class="badge info">${esc(c)}: ${nf(n)} pzas</span>`).join('')}<span class="grow"></span><span class="badge plain">${nf(tq)} pzas · ${list.length} filas${isExp&&hidden>0?' (completo)':''}</span></div>
+      <table><thead><tr><th>Ubicación</th><th>Cuenta</th><th>Almacén</th><th class="n">Cantidad</th></tr></thead><tbody>${list.map(r=>`<tr class="${inF.has(r)?'':'off'}"><td>${esc(r.u)}${rtags(r.u)}${offTag(r)}</td><td>${esc(r.c)}</td><td>${esc(r.a)}</td><td class="n">${nf(r.q)}</td></tr>`).join('')}</tbody></table>
+      ${hidLine(key,hidden,isExp,'este SKU','Ver todas las ubicaciones de este SKU')}</article>`;
+    }).join('');
+    more.hidden=gs.length<=shown.length; return;
+  }
+  const gs=groupRows(fr), shown=gs.slice(0,limit);
+  box.innerHTML=shown.map(g=>{
+    const full=byLoc.get(g.u), mix=full.alms.size>1||full.ctas.size>1, dud=full.cls.t==='dudosa';
+    const key='U|'+g.u, isExp=showAll||exp.has(key), hidden=full.n-g.rows.length;
+    const list=isExp?full.rows.slice().sort(cmpAlm):g.rows;
+    const nn=notas.filter(n=>n.tipo==='ubicacion'&&n.clave===g.u).length;
+    const tot=isExp&&hidden>0?`${nf(full.q)} pzas · ${full.n} filas (completa)`:`${nf(g.q)} pzas · ${g.rows.length} filas`;
+    return `<article class="loc ${mix?'mix':''} ${dud?'dud':''}"><div class="lochead"><h3>${esc(g.u)}</h3>${clsBadge(g.u)}${mixBadges(g.u)}<span class="grow"></span><span class="badge plain">${tot}</span><button class="btn sm" data-note="${esc(g.u)}">Observación${nn?` (${nn})`:''}</button></div>
+    <table><thead><tr><th>Cuenta</th><th>SKU</th><th>Almacén</th><th class="n">Cantidad</th></tr></thead><tbody>${list.map(r=>`<tr class="${inF.has(r)?'':'off'}"><td>${esc(r.c)}</td><td>${esc(r.s)}${offTag(r)}</td><td>${esc(r.a)}</td><td class="n">${nf(r.q)}</td></tr>`).join('')}</tbody></table>
+    ${hidLine(key,hidden,isExp,'esta ubicación','Ver lo oculto de esta ubicación')}</article>`;
+  }).join('');
+  more.hidden=gs.length<=shown.length;
+}
+
+function buildReport(fr){
+  const by=new Map();
+  for(const r of fr){
+    let x=by.get(r.c); if(!x){x={c:r.c,n:0,q:0,skus:new Set(),locs:new Set(),alm:new Map(),rows:[]};by.set(r.c,x)}
+    x.n++; x.q+=r.q; x.skus.add(r.s); x.locs.add(r.u); x.rows.push(r);
+    let a=x.alm.get(r.a); if(!a){a={n:0,q:0,skus:new Set()};x.alm.set(r.a,a)}
+    a.n++; a.q+=r.q; a.skus.add(r.s);
+  }
+  for(const x of by.values()){ x.mixAlm=[...x.locs].filter(u=>byLoc.get(u).alms.size>1).length; x.dud=[...x.locs].filter(u=>byLoc.get(u).cls.t==='dudosa').length; }
+  return [...by.values()].sort((a,b)=>a.c.localeCompare(b.c));
+}
+const tsvOf=rs=>['Cuenta\tUbicación\tSKU\tAlmacén\tCantidad',...rs.slice().sort((a,b)=>a.u.localeCompare(b.u,'es',{numeric:true})||a.s.localeCompare(b.s,'es',{numeric:true})).map(r=>[r.c,r.u,r.s,r.a,r.q].join('\t'))].join('\n');
+function textOf(rep){
+  const d=describe(F);
+  return [`Reporte de inventario en sistema${d?' — filtro: '+d:' — sin filtros'}`,...rep.map(x=>
+    `\n${x.c.toUpperCase()}: ${nf(x.q)} piezas · ${nf(x.skus.size)} SKU · ${nf(x.locs.size)} ubicaciones · ${x.mixAlm} con mezcla de almacenes · ${x.dud} dudosas\n`+
+    [...x.alm].sort((a,b)=>a[0].localeCompare(b[0],'es')).map(([k,a])=>`  ${k}: ${nf(a.q)} piezas, ${nf(a.skus.size)} SKU`).join('\n'))].join('\n');
+}
+
+function renderReport(){
+  const p=$('#p-rep');
+  if(!rows.length){p.innerHTML='<div class="empty">Carga datos para ver reportes.</div>';return}
+  const fr=filtered(), rep=buildReport(fr), d=describe(F);
+  if(!rep.length){p.innerHTML='<div class="empty">Ningún registro coincide con los filtros.</div>';return}
+  p.innerHTML=`<div class="bar"><div class="sum">Reportes sobre el filtro actual: <b>${esc(d||'todo el inventario')}</b></div><button class="btn sm" id="repCopyAll">Copiar resumen (texto)</button></div>`+
+  rep.map((x,i)=>`<article class="rcard"><header><h3>Cuenta ${esc(x.c)}</h3><button class="btn sm" data-copyrows="${i}">Copiar filas (para Excel)</button></header>
+    <div class="kpis"><div><b>${nf(x.q)}</b><span>piezas</span></div><div><b>${nf(x.skus.size)}</b><span>SKU distintos</span></div><div><b>${nf(x.locs.size)}</b><span>ubicaciones</span></div><div><b>${nf(x.n)}</b><span>filas</span></div><div><b>${nf(x.mixAlm)}</b><span>ubic. con mezcla de almacenes</span></div><div><b>${nf(x.dud)}</b><span>ubic. dudosas</span></div></div>
+    <table><thead><tr><th>Almacén</th><th class="n">Filas</th><th class="n">SKU</th><th class="n">Piezas</th></tr></thead><tbody>${[...x.alm].sort((a,b)=>a[0].localeCompare(b[0],'es')).map(([k,a])=>`<tr><td>${esc(k)}</td><td class="n">${nf(a.n)}</td><td class="n">${nf(a.skus.size)}</td><td class="n">${nf(a.q)}</td></tr>`).join('')}</tbody></table></article>`).join('');
+  p._rep=rep;
+}
+
+function obsText(){
+  return notas.map(n=>`${n.tipo==='ubicacion'?'Ubicación':'Búsqueda'}: ${n.clave}\n${n.texto}\n(${fdate(n.ts)})`).join('\n\n');
+}
+function renderObs(){
+  $('#obsCount').textContent=notas.length?`(${notas.length})`:'';
+  const b=$('#btnDelAll'); b._arm=0; clearTimeout(b._t); b.textContent=`Borrar todas (${notas.length})`; b.disabled=!notas.length;
+  const qs=strip($('#obsSearch').value), box=$('#obsList');
+  const list=notas.slice().reverse().filter(n=>!qs||strip(n.texto+' '+n.clave).includes(qs));
+  box.innerHTML=list.length?list.map(n=>`<div class="nitem"><div class="meta"><span class="badge ${n.tipo==='ubicacion'?'info':'plain'}">${n.tipo==='ubicacion'?'Ubicación':'Búsqueda'}</span><span>${esc(fdate(n.ts))}</span></div><div class="key">${esc(n.clave)}</div><div class="txt" style="white-space:pre-wrap;word-break:break-word">${esc(n.texto)}</div><div class="row"><button class="btn sm" data-go="${esc(n.id)}">Ver en inventario</button><button class="btn sm" data-del="${esc(n.id)}">Eliminar</button></div></div>`).join(''):'<div class="empty">Aún no hay observaciones.</div>';
+}
+
+function renderAll(){renderStatus();renderChips();renderNoteBox();renderResults();renderReport();renderObs();persist()}
+function renderFiltered(){limit=60;renderNoteBox();renderResults();renderReport();persist()}
+
+function setInputs(){
+  $('#fUbic').value=F.ubic; $('#fModo').value=F.modo; $('#fSku').value=F.sku;
+  $('#fmAlm').checked=F.mAlm; $('#fmCta').checked=F.mCta;
+  $$('#tabs .btn').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+  $$('[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===view));
+  $('#showAll').checked=showAll; $('#skuSort').value=skuSort; $('#skuSortWrap').hidden=view!=='sku'; $('#showAllWrap').hidden=view==='tabla';
+  ['inv','rep','obs'].forEach(k=>$('#p-'+k).hidden=k!==tab);
+}
+
+function persist(){store.set(LS.f,{F,tab,view,showAll,skuSort})}
+
+async function copy(text){
+  try{await navigator.clipboard.writeText(text);toast('Copiado');}
+  catch(e){const b=$('#cbBox');b.hidden=false;$('#cbText').value=text;$('#cbText').select();b.scrollIntoView({block:'center'})}
+}
+
+/* ---------- eventos ---------- */
+$('#btnLoad').addEventListener('click',()=>{const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} applyLoaded(parseText(t),'pegado')});
+$('#file').addEventListener('change',async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const msg=$('#loadMsg'); msg.className='msg'; msg.textContent='Leyendo archivo…';
+  try{
+    if(!window.XLSX) throw new Error('No se pudo cargar el lector de Excel; pega las filas en su lugar.');
+    const wb=XLSX.read(await f.arrayBuffer(),{type:'array'});
+    const name=wb.SheetNames.find(n=>/existencias/i.test(n))||wb.SheetNames[0];
+    applyLoaded(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name);
+  }catch(err){msg.className='msg err';msg.textContent='Error al leer el archivo: '+err.message}
+  e.target.value='';
+});
+async function loadExample(){
+  const msg=$('#loadMsg');
+  try{
+    const r=await fetch('datos-ejemplo.csv'); if(!r.ok) throw new Error('HTTP '+r.status);
+    applyLoaded(parseText(await r.text()),'ejemplo');
+  }catch(err){msg.className='msg err';msg.textContent='No se pudieron cargar los datos de ejemplo: '+err.message}
+}
+$('#btnExample').addEventListener('click',loadExample);
+$('#btnWipe').addEventListener('click',()=>{
+  const b=$('#btnWipe');
+  if(!b._arm){b._arm=1;b.textContent='¿Seguro? Pulsa otra vez';setTimeout(()=>{b._arm=0;b.textContent='Borrar datos cargados'},3000);return}
+  b._arm=0;b.textContent='Borrar datos cargados';
+  rows=[];meta=null;index();store.del(LS.d);F=defaultF();setInputs();renderAll();toast('Datos borrados (las observaciones se conservan)');
+});
+
+const onF=()=>{forced=null;exp.clear();renderFiltered()};
+$('#fUbic').addEventListener('input',e=>{F.ubic=e.target.value;onF()});
+$('#fSku').addEventListener('input',e=>{F.sku=e.target.value;onF()});
+$('#fModo').addEventListener('change',e=>{F.modo=e.target.value;onF()});
+$('#fmAlm').addEventListener('change',e=>{F.mAlm=e.target.checked;onF()});
+$('#fmCta').addEventListener('change',e=>{F.mCta=e.target.checked;onF()});
+$('#btnClear').addEventListener('click',()=>{F=defaultF();forced=null;exp.clear();setInputs();renderChips();renderFiltered()});
+document.addEventListener('click',e=>{
+  const t=e.target.closest('button'); if(!t) return;
+  if(t.dataset.chip){F[t.dataset.chip]=t.dataset.v;forced=null;exp.clear();renderChips();renderFiltered()}
+  else if(t.dataset.exp){const k=t.dataset.exp; if(exp.has(k)) exp.delete(k); else exp.add(k); renderResults()}
+  else if(t.dataset.tab){tab=t.dataset.tab;setInputs();if(tab==='rep')renderReport();persist()}
+  else if(t.dataset.view){view=t.dataset.view;limit=60;setInputs();renderResults();persist()}
+  else if(t.dataset.note){forced={tipo:'ubicacion',clave:t.dataset.note};renderNoteBox();$('#nb').scrollIntoView({behavior:'smooth',block:'start'});setTimeout(()=>$('#nbText')?.focus(),250)}
+  else if(t.dataset.go){const n=notas.find(x=>x.id===t.dataset.go);if(!n)return;
+    F=n.tipo==='ubicacion'?{...defaultF(),ubic:n.clave,modo:'exacta'}:{...defaultF(),...n.filtros};
+    forced=null;exp.clear();tab='inv';setInputs();renderChips();renderFiltered();window.scrollTo({top:0})}
+  else if(t.dataset.del){
+    if(!t._arm){t._arm=1;t.textContent='¿Seguro?';setTimeout(()=>{t._arm=0;t.textContent='Eliminar'},3000);return}
+    notas=notas.filter(x=>x.id!==t.dataset.del);saveNotes();renderObs();renderNoteBox();renderResults();toast('Observación eliminada')}
+  else if(t.dataset.copyrows!==undefined){const rep=$('#p-rep')._rep;copy(tsvOf(rep[+t.dataset.copyrows].rows))}
+  else if(t.id==='repCopyAll'){copy(textOf($('#p-rep')._rep))}
+});
+$('#btnMore').addEventListener('click',()=>{limit+=100;renderResults()});
+$('#obsSearch').addEventListener('input',renderObs);
+$('#btnExpNotes').addEventListener('click',()=>copy(JSON.stringify(notas,null,1)));
+$('#btnImpToggle').addEventListener('click',()=>{const b=$('#impBox');b.hidden=!b.hidden});
+$('#btnImp').addEventListener('click',()=>{
+  const m=$('#impMsg');
+  try{
+    const arr=JSON.parse($('#impText').value); if(!Array.isArray(arr)) throw new Error('no es una lista');
+    const ids=new Set(notas.map(n=>n.id)); let add=0;
+    for(const n of arr){if(n&&n.id&&n.texto&&n.clave&&n.tipo&&!ids.has(n.id)){notas.push({id:String(n.id),tipo:n.tipo,clave:String(n.clave),texto:String(n.texto),ts:n.ts||new Date().toISOString(),...(n.filtros?{filtros:n.filtros}:{})});ids.add(n.id);add++}}
+    saveNotes();renderObs();renderNoteBox();renderResults();m.textContent=`Se agregaron ${add} observaciones.`;
+  }catch(err){m.textContent='JSON inválido: '+err.message}
+});
+$('#cbClose').addEventListener('click',()=>$('#cbBox').hidden=true);
+$('#showAll').addEventListener('change',e=>{showAll=e.target.checked;renderResults();persist()});
+$('#skuSort').addEventListener('change',e=>{skuSort=e.target.value;renderResults();persist()});
+$('#btnTxtNotes').addEventListener('click',()=>{if(!notas.length){toast('No hay observaciones');return} copy(obsText())});
+$('#btnDelAll').addEventListener('click',()=>{
+  const b=$('#btnDelAll'); if(!notas.length) return;
+  if(!b._arm){b._arm=1;b.textContent=`¿Seguro? Se borran ${notas.length}. Pulsa otra vez`;clearTimeout(b._t);b._t=setTimeout(renderObs,4000);return}
+  undo=notas.slice(); notas=[]; const ok=saveNotes();
+  renderObs(); renderNoteBox(); renderResults();
+  $('#undoMsg').textContent=`Se borraron ${undo.length} observaciones.`; $('#undoBar').hidden=false;
+  toast(ok?'Observaciones borradas':'No se pudo guardar el borrado en este dispositivo');
+});
+$('#undoBtn').addEventListener('click',()=>{
+  if(!undo) return;
+  const ids=new Set(notas.map(n=>n.id)); notas=undo.filter(n=>!ids.has(n.id)).concat(notas); undo=null;
+  saveNotes(); $('#undoBar').hidden=true; renderObs(); renderNoteBox(); renderResults(); toast('Observaciones restauradas');
+});
+$('#undoClose').addEventListener('click',()=>{undo=null;$('#undoBar').hidden=true});
+
+/* ---------- arranque ---------- */
+function boot(d){
+  d=d||{};
+  const saved=store.get(LS.d);
+  if(saved&&Array.isArray(saved.rows)){rows=saved.rows.map(([c,u,s,a,q])=>({c,u,s,a,q}));meta={ts:saved.ts,label:saved.label}}
+  index();
+  notas=store.get(LS.n)||[];
+  const sf=store.get(LS.f)||{};
+  F={...defaultF(),...(d.F||sf.F||{})}; tab=d.tab||sf.tab||'inv'; view=d.view||sf.view||'ubic'; drafts=d.drafts||{}; showAll=!!(d.showAll??sf.showAll); skuSort=d.skuSort||sf.skuSort||'az';
+  if(rows.length) $('#loader').open=false;
+  setInputs(); renderAll();
+  if(!rows.length) loadExample();
+}
+const hot=window.claude?.hot;
+try{hot?.snapshot?.(()=>({F,tab,view,drafts,showAll,skuSort}))}catch(e){}
+hot?.ready?hot.ready(boot):boot(hot?.data??{});
+})();
+</script>
+</body>
+</html>
