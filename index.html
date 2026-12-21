@@ -56,7 +56,7 @@ code{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--soft);padd
 <details class="load" id="loader" open>
   <summary>Cargar reporte de existencias</summary>
   <div class="loadbody">
-    <div class="msg">Pega las filas copiadas de Excel (con encabezados Cuenta, Ubicación, SKU, Almacén, Cantidad) o sube el archivo. Sin encabezados se asume ese mismo orden de columnas. Las ubicaciones se unifican en mayúsculas (mp01a1 = MP01A1).</div>
+    <div class="msg">Pega filas de Excel o sube un CSV/TSV de texto UTF-8 (coma, punto y coma o tabulador). Se respetan campos entre comillas y saltos de línea entrecomillados. Puedes incluir encabezados Cuenta, Ubicación, SKU, Almacén y Cantidad; sin encabezados se asume ese orden. Cantidad debe ser un entero; la coma se admite solo como separador de miles, por ejemplo 1,500. Las ubicaciones se unifican en mayúsculas (mp01a1 = MP01A1).</div>
     <details class="rules" id="layoutHelp"><summary>Formato esperado del reporte (ver ejemplo)</summary>
       <div>Una fila por cada combinación de cuenta, ubicación, SKU y almacén. Estos son los datos que usa la herramienta:</div>
       <ul>
@@ -257,11 +257,64 @@ let rows=[], byLoc=new Map(), bySku=new Map(), meta=null, notas=[], F=defaultF()
 /* ---------- carga y parseo ---------- */
 const strip=x=>norm(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 
-function parseText(t){
-  const lines=t.replace(/\r/g,'').split('\n').filter(l=>l.trim()!=='');
-  if(!lines.length) return [];
-  const sep=lines[0].includes('\t')?'\t':(lines[0].includes(';')?';':',');
-  return lines.map(l=>l.split(sep));
+function parseText(text){
+  const src=String(text??'').replace(/^\uFEFF/,'').replace(/^(?:[ \t]*\r?\n)+/,'');
+  if(!src.trim()) return [];
+
+  // Detect delimiter from the first logical record, ignoring delimiters in quotes.
+  const counts={',':0,';':0,'\t':0}; let quoted=false;
+  for(let i=0;i<src.length;i++){
+    const ch=src[i];
+    if(ch==='"'){
+      if(quoted&&src[i+1]==='"'){i++;continue}
+      quoted=!quoted; continue;
+    }
+    if(!quoted&&(ch==='\n'||ch==='\r')) break;
+    if(!quoted&&Object.prototype.hasOwnProperty.call(counts,ch)) counts[ch]++;
+  }
+  let sep=',', best=0;
+  for(const candidate of [',',';','\t']) if(counts[candidate]>best){sep=candidate;best=counts[candidate]}
+
+  const rows=[]; let row=[], field='', inQuotes=false, afterQuote=false, atFieldStart=true;
+  const pushField=()=>{row.push(field);field='';atFieldStart=true;afterQuote=false};
+  const pushRow=()=>{pushField();if(row.some(v=>v.trim()!=='')) rows.push(row);row=[]};
+  for(let i=0;i<src.length;i++){
+    const ch=src[i];
+    if(inQuotes){
+      if(ch==='"'){
+        if(src[i+1]==='"'){field+='"';i++}
+        else {inQuotes=false;afterQuote=true}
+      }else field+=ch;
+      continue;
+    }
+    if(afterQuote){
+      if(ch===sep){pushField();continue}
+      if(ch==='\r'||ch==='\n'){
+        if(ch==='\r'&&src[i+1]==='\n') i++;
+        pushRow();continue;
+      }
+      if(ch===' '||ch==='\t') continue;
+      throw new Error(`CSV inválido: hay texto después de cerrar comillas (carácter ${i+1}).`);
+    }
+    if(ch==='"'){
+      if(atFieldStart||field.trim()===''){field='';inQuotes=true;atFieldStart=false;continue}
+      throw new Error(`CSV inválido: comilla dentro de un campo sin entrecomillar (carácter ${i+1}).`);
+    }
+    if(ch===sep){pushField();continue}
+    if(ch==='\r'||ch==='\n'){
+      if(ch==='\r'&&src[i+1]==='\n') i++;
+      pushRow();continue;
+    }
+    field+=ch;atFieldStart=false;
+  }
+  if(inQuotes) throw new Error('CSV inválido: hay un campo entrecomillado que no se cerró.');
+  if(field!==''||row.length||afterQuote) pushRow();
+  if(rows.length){
+    const columns=rows[0].length;
+    const mismatch=rows.findIndex(r=>r.length!==columns);
+    if(mismatch>=0) throw new Error(`CSV inválido: el registro ${mismatch+1} tiene ${rows[mismatch].length} columnas; se esperaban ${columns}.`);
+  }
+  return rows;
 }
 
 function toRows(arr){
@@ -279,9 +332,10 @@ function toRows(arr){
     const r=arr[i]||[];
     if(r.every(x=>norm(x)==='')) continue;
     const u=U(r[m.u]), s=U(r[m.s]), c=norm(r[m.c]).toLowerCase()||'(sin cuenta)', a0=norm(r[m.a]);
-    const qs=norm(r[m.q]).replace(/,/g,'');
-    const q=qs===''?NaN:Number(qs);
-    if(!u||!s||!a0||!Number.isFinite(q)){bad.push(i+1);continue}
+    const qs=norm(r[m.q]);
+    // Enteros sin separador o con comas agrupadas en miles; nunca convertir 1,5 en 15.
+    const q=/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(qs)?Number(qs.replace(/,/g,'')):NaN;
+    if(!u||!s||!a0||!Number.isSafeInteger(q)){bad.push(i+1);continue}
     const k=a0.toLowerCase(); if(!canon.has(k)) canon.set(k,a0);
     out.push({c,u,s,a:canon.get(k),q});
   }
@@ -341,11 +395,11 @@ function applyLoaded(arr,label){
   index();
   const ok=store.set(LS.d,{ts:meta.ts,label,rows:rows.map(r=>[r.c,r.u,r.s,r.a,r.q])});
   let t=`Cargadas ${nf(rows.length)} filas en ${nf(byLoc.size)} ubicaciones.`;
-  if(res.bad.length) t+=` Se omitieron ${res.bad.length} filas inválidas (líneas ${res.bad.slice(0,8).join(', ')}${res.bad.length>8?'…':''}).`;
+  if(res.bad.length) t+=` Se omitieron ${res.bad.length} filas inválidas (registros ${res.bad.slice(0,8).join(', ')}${res.bad.length>8?'…':''}).`;
   if(!ok) t+=' No se pudo guardar en este dispositivo: tendrás que volver a cargar al reabrir.';
   msg.className=ok&&!res.bad.length?'msg':'msg err'; msg.textContent=t;
   F=defaultF(); forced=null; limit=60; exp.clear(); setInputs(); renderAll();
-  $('#loader').open=false; toast(t);
+  $('#loader').open=!!res.bad.length||!ok; toast(t);
 }
 
 /* ---------- filtros ---------- */
@@ -583,16 +637,23 @@ async function copy(text){
 }
 
 /* ---------- eventos ---------- */
-$('#btnLoad').addEventListener('click',()=>{const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} applyLoaded(parseText(t),'pegado')});
+$('#btnLoad').addEventListener('click',()=>{const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} try{applyLoaded(parseText(t),'pegado')}catch(err){$('#loadMsg').className='msg err';$('#loadMsg').textContent=err.message}});
 $('#file').addEventListener('change',async e=>{
   const f=e.target.files[0]; if(!f) return; const generation=loadGeneration;
   const msg=$('#loadMsg'); msg.className='msg'; msg.textContent='Leyendo archivo…';
   try{
-    if(!window.XLSX) throw new Error('No se pudo cargar el lector de Excel; pega las filas en su lugar.');
     const bytes=await f.arrayBuffer(); if(generation!==loadGeneration) return;
-    const wb=XLSX.read(bytes,{type:'array'});
-    const name=wb.SheetNames.find(n=>/existencias/i.test(n))||wb.SheetNames[0];
-    applyLoaded(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name);
+    if(/\.(csv|tsv|txt)$/i.test(f.name)){
+      let text;
+      try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
+      catch(e){throw new Error('El archivo no está en UTF-8. Guárdalo como CSV UTF-8 y vuelve a intentarlo.')}
+      applyLoaded(parseText(text),f.name);
+    }else{
+      if(!window.XLSX) throw new Error('No se pudo cargar el lector de Excel; pega las filas en su lugar.');
+      const wb=XLSX.read(bytes,{type:'array'});
+      const name=wb.SheetNames.find(n=>/existencias/i.test(n))||wb.SheetNames[0];
+      applyLoaded(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name);
+    }
   }catch(err){if(generation===loadGeneration){msg.className='msg err';msg.textContent='Error al leer el archivo: '+err.message}}
   e.target.value='';
 });
