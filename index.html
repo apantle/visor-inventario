@@ -2,6 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Visor de inventario por ubicación</title>
 <meta name="description" content="Visor de inventario por ubicación: filtros, mezcla de almacenes y cuentas, reportes y observaciones guardadas en el dispositivo.">
@@ -52,11 +53,18 @@ details.load>summary{cursor:pointer;padding:10px 14px;font-weight:600}
 .msg.err{color:var(--bad)}
 .ex{margin:6px 0;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow-x:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
 code{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--soft);padding:0 4px;border-radius:4px}
+.preview{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px}
+.preview h2{font-size:16px;margin:0}.preview h3{font-size:14px;margin:4px 0}
+.previewgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}
+.previewstat{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px}
+.previewstat b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+.previewstat span,.subtle{color:var(--mut);font-size:12px}
+.preview label{display:grid;gap:4px;font-size:13px}.preview input[type=date]{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--card);min-height:40px;width:min(100%,240px)}
 </style>
 <details class="load" id="loader" open>
   <summary>Cargar reporte de existencias</summary>
   <div class="loadbody">
-    <div class="msg">Pega filas de Excel o sube un CSV/TSV de texto UTF-8 (coma, punto y coma o tabulador). Se respetan campos entre comillas y saltos de línea entrecomillados. Puedes incluir encabezados Cuenta, Ubicación, SKU, Almacén y Cantidad; sin encabezados se asume ese orden. Cantidad debe ser un entero; la coma se admite solo como separador de miles, por ejemplo 1,500. Las ubicaciones se unifican en mayúsculas (mp01a1 = MP01A1).</div>
+    <div class="msg">Pega filas de Excel o sube un CSV/TSV de texto UTF-8 (coma, punto y coma o tabulador). Se respetan campos entre comillas y saltos de línea entrecomillados. Puedes incluir encabezados Cuenta, Ubicación, SKU, Almacén y Cantidad; sin encabezados se asume ese orden. Cantidad debe ser un entero; la coma se admite solo como separador de miles, por ejemplo 1,500. Las ubicaciones se unifican en mayúsculas. La vista previa no reemplaza el inventario: tendrás que confirmar. Cierra otras pestañas del visor antes de importar o borrar datos para evitar cambios simultáneos.</div>
     <details class="rules" id="layoutHelp"><summary>Formato esperado del reporte (ver ejemplo)</summary>
       <div>Una fila por cada combinación de cuenta, ubicación, SKU y almacén. Estos son los datos que usa la herramienta:</div>
       <ul>
@@ -83,7 +91,9 @@ cuenta1	aclaraciones	BANCO-7BN	Saldos A	1</pre>
       <button class="btn danger" id="btnWipeAll">Borrar datos locales de la app</button>
     </div>
     <div class="msg">Borrar datos locales elimina el inventario, las observaciones y los filtros de este navegador. No afecta otros dispositivos ni otras aplicaciones. Cierra otras pestañas de este visor antes de borrar.</div>
-    <div class="msg" id="loadMsg"></div>
+    <div class="msg" id="loadMsg" role="status" aria-live="polite"></div>
+    <section id="loadPreview" class="preview" hidden aria-live="polite"></section>
+    <section id="loadUndo" class="preview" hidden></section>
   </div>
 </details>
 
@@ -252,7 +262,7 @@ const store={
 const defaultF=()=>({ubic:'',modo:'contiene',sku:'',cta:'',alm:'',tipo:'',mAlm:false,mCta:false});
 const TIPO_LABEL={rack:'racks válidos',especial:'especiales',nodoc:'pasillo no documentado',dudosa:'dudosas'};
 
-let rows=[], byLoc=new Map(), bySku=new Map(), meta=null, notas=[], F=defaultF(), tab='inv', view='ubic', limit=60, forced=null, drafts={}, exp=new Set(), showAll=false, skuSort='az', undo=null;
+let rows=[], byLoc=new Map(), bySku=new Map(), meta=null, notas=[], F=defaultF(), tab='inv', view='ubic', limit=60, forced=null, drafts={}, exp=new Set(), showAll=false, skuSort='az', undo=null, pendingLoad=null, loadUndo=null;
 
 /* ---------- carga y parseo ---------- */
 const strip=x=>norm(x).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
@@ -327,19 +337,65 @@ function toRows(arr){
     if(miss.length) return {error:'Faltan columnas en el encabezado: '+miss.join(', ')};
     start=1;
   }
-  const out=[], bad=[], canon=new Map();
+  const out=[],bad=[],canon=new Map();
   for(let i=start;i<arr.length;i++){
-    const r=arr[i]||[];
-    if(r.every(x=>norm(x)==='')) continue;
-    const u=U(r[m.u]), s=U(r[m.s]), c=norm(r[m.c]).toLowerCase()||'(sin cuenta)', a0=norm(r[m.a]);
-    const qs=norm(r[m.q]);
-    // Enteros sin separador o con comas agrupadas en miles; nunca convertir 1,5 en 15.
+    const r=arr[i]||[]; if(r.every(x=>norm(x)==='')) continue;
+    const u=U(r[m.u]),sku=U(r[m.s]),c=norm(r[m.c]).toLowerCase()||'(sin cuenta)',a0=norm(r[m.a]),qs=norm(r[m.q]);
     const q=/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(qs)?Number(qs.replace(/,/g,'')):NaN;
-    if(!u||!s||!a0||!Number.isSafeInteger(q)){bad.push(i+1);continue}
-    const k=a0.toLowerCase(); if(!canon.has(k)) canon.set(k,a0);
-    out.push({c,u,s,a:canon.get(k),q});
+    const reasons=[];if(!u)reasons.push('Falta Ubicación');if(!sku)reasons.push('Falta SKU');if(!a0)reasons.push('Falta Almacén');if(!Number.isSafeInteger(q))reasons.push('Cantidad inválida: debe ser entero; miles opcionales como 1,200');
+    if(reasons.length){bad.push({record:i+1,reasons,values:r.slice()});continue}
+    const k=a0.toLowerCase();if(!canon.has(k))canon.set(k,a0);out.push({c,u,s:sku,a:canon.get(k),q});
   }
   return {rows:out,bad};
+}
+function summarize(rs){return{rows:rs.length,pieces:rs.reduce((n,r)=>n+r.q,0),locations:new Set(rs.map(r=>r.u)).size,accounts:new Set(rs.map(r=>r.c)).size}}
+function localDate(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+function previewLoad(arr,label){
+  const res=toRows(arr),msg=$('#loadMsg');
+  if(res.error){msg.className='msg err';msg.textContent=res.error;return}
+  if(!res.rows.length&&!res.bad.length){pendingLoad=null;renderLoadPreview();msg.className='msg err';msg.textContent='No encontré filas.';return}
+  pendingLoad={rows:res.rows,bad:res.bad,label,cutoff:''};msg.className='msg';msg.textContent='Revisa la vista previa.';renderLoadPreview();
+}
+function rejectedTSV(){return pendingLoad?['Registro\tCausa\tValores originales',...pendingLoad.bad.map(x=>[x.record,x.reasons.join('; '),x.values.join('\t')].join('\t'))].join('\n'):''}
+function renderLoadPreview(){
+ const box=$('#loadPreview');if(!pendingLoad){box.hidden=true;box.innerHTML='';return}
+ const n=summarize(pendingLoad.rows),old=summarize(rows),bad=pendingLoad.bad;
+ const stat=(v,l)=>`<div class="previewstat"><b>${nf(v)}</b><span>${l}</span></div>`;
+ box.innerHTML=`<h2>Vista previa: ${esc(pendingLoad.label)}</h2><div class="msg">Nada cambiará hasta confirmar. ${bad.length?'Las filas rechazadas se omiten de esta carga.':''}</div>
+ <div class="previewgrid">${stat(n.rows,'filas válidas')}${stat(bad.length,'filas rechazadas')}${stat(n.pieces,'piezas')}${stat(n.locations,'ubicaciones')}${stat(n.accounts,'cuentas')}</div>
+ <div class="previewgrid"><div class="previewstat"><span>Actual: ${nf(old.rows)} filas · ${nf(old.pieces)} piezas · ${nf(old.locations)} ubicaciones · ${nf(old.accounts)} cuentas</span></div><div class="previewstat"><span>Quedaría: ${nf(n.rows)} filas · ${nf(n.pieces)} piezas · ${nf(n.locations)} ubicaciones · ${nf(n.accounts)} cuentas</span></div></div>
+ <label>Fecha de corte del reporte (opcional; no es la fecha de carga)<input type="date" id="reportCutoff" value="${esc(pendingLoad.cutoff)}"></label>
+ ${bad.length?`<div><h3>Rechazadas con causa (${nf(bad.length)})</h3><textarea id="rejectedText" readonly aria-label="Todas las filas rechazadas con sus causas" style="width:100%;min-height:150px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace"></textarea><button class="btn sm" id="copyRejected">Copiar lista</button></div>`:''}
+ <div class="row"><button class="btn pri" id="confirmLoad" ${n.rows?'':'disabled'}>Confirmar reemplazo</button><button class="btn" id="cancelLoad">Cancelar</button></div>`;
+ box.hidden=false;if(bad.length)$('#rejectedText').value=rejectedTSV();
+ $('#reportCutoff').addEventListener('change',e=>{if(pendingLoad)pendingLoad.cutoff=/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)?e.target.value:''});
+ $('#confirmLoad').addEventListener('click',commitPendingLoad);$('#cancelLoad').addEventListener('click',()=>{pendingLoad=null;renderLoadPreview();$('#loadMsg').className='msg';$('#loadMsg').textContent='Cancelado; se conservaron los datos anteriores.'});
+ $('#copyRejected')?.addEventListener('click',()=>copy(rejectedTSV()));
+}
+function renderLoadUndo(){
+ const box=$('#loadUndo');
+ if(!loadUndo){box.hidden=true;box.innerHTML='';return}
+ box.innerHTML='<div class="row"><span class="msg">El inventario anterior se conserva en este navegador hasta que aceptes la carga o la deshagas.</span><button class="btn sm" id="undoLoad">Deshacer carga</button><button class="btn sm" id="acceptLoad">Aceptar carga y liberar respaldo</button></div>';box.hidden=false;
+ $('#undoLoad').addEventListener('click',()=>{
+   try{if(loadUndo.saved===null)localStorage.removeItem(LS.d);else localStorage.setItem(LS.d,JSON.stringify(loadUndo.saved))}catch(e){toast('No se pudo restaurar en el almacenamiento local.');return}
+   const saved=loadUndo.saved;rows=saved?.rows?.map(([c,u,s,a,q])=>({c,u,s,a,q}))||[];meta=saved?{ts:saved.ts,label:saved.label,cutoff:saved.cutoff||null}:null;
+   loadUndo=null;pendingLoad=null;renderLoadPreview();index();renderLoadUndo();renderAll(false);$('#loadMsg').textContent='Se restauró el inventario anterior.';toast('Carga anterior restaurada');
+ });
+ $('#acceptLoad').addEventListener('click',()=>{
+   const stored=store.get(LS.d);if(!stored||!stored.backup){toast('No se pudo confirmar el estado; recarga la página.');return}
+   delete stored.backup;if(!store.set(LS.d,stored)){toast('No se pudo guardar la aceptación; el respaldo se conserva.');return}
+   loadUndo=null;renderLoadUndo();$('#loadMsg').textContent='Carga aceptada; se liberó el respaldo anterior.';
+ });
+}
+function commitPendingLoad(){
+ if(!pendingLoad||!pendingLoad.rows.length)return;const c=pendingLoad,msg=$('#loadMsg');
+ if(loadUndo){msg.className='msg err';msg.textContent='Primero acepta o deshaz la carga anterior.';return}
+ let old;try{const raw=localStorage.getItem(LS.d);old=raw===null?null:JSON.parse(raw);if(old&&!Array.isArray(old.rows))throw Error('inválido')}catch(e){msg.className='msg err';msg.textContent='No pude respaldar los datos actuales; no se reemplazaron.';return}
+ const next={ts:new Date().toISOString(),label:c.label,cutoff:c.cutoff||null};
+ const data={...next,rows:c.rows.map(r=>[r.c,r.u,r.s,r.a,r.q]),backup:{saved:old}};
+ if(!store.set(LS.d,data)){msg.className='msg err';msg.textContent='No se pudo guardar junto al respaldo. Se conservaron los datos anteriores; revisa el espacio disponible.';return}
+ rows=c.rows;meta=next;index();loadUndo={saved:old};pendingLoad=null;renderLoadPreview();renderLoadUndo();F=defaultF();forced=null;limit=60;exp.clear();setInputs();renderAll(false);
+ msg.className=c.bad.length?'msg err':'msg';msg.textContent=`Carga confirmada: ${nf(rows.length)} filas válidas, ${nf(c.bad.length)} rechazadas, ${nf(byLoc.size)} ubicaciones y ${nf(summarize(rows).pieces)} piezas.`;$('#loader').open=true;toast(msg.textContent);
 }
 
 /* ---------- Clasificación de ubicaciones (reglas de las notas del proyecto; ajustar aquí si cambian) ---------- */
@@ -387,20 +443,6 @@ function index(){
   }
 }
 
-function applyLoaded(arr,label){
-  const res=toRows(arr), msg=$('#loadMsg');
-  if(res.error){msg.className='msg err';msg.textContent=res.error;return}
-  if(!res.rows.length){msg.className='msg err';msg.textContent='No encontré filas válidas.';return}
-  rows=res.rows; meta={ts:new Date().toISOString(),label};
-  index();
-  const ok=store.set(LS.d,{ts:meta.ts,label,rows:rows.map(r=>[r.c,r.u,r.s,r.a,r.q])});
-  let t=`Cargadas ${nf(rows.length)} filas en ${nf(byLoc.size)} ubicaciones.`;
-  if(res.bad.length) t+=` Se omitieron ${res.bad.length} filas inválidas (registros ${res.bad.slice(0,8).join(', ')}${res.bad.length>8?'…':''}).`;
-  if(!ok) t+=' No se pudo guardar en este dispositivo: tendrás que volver a cargar al reabrir.';
-  msg.className=ok&&!res.bad.length?'msg':'msg err'; msg.textContent=t;
-  F=defaultF(); forced=null; limit=60; exp.clear(); setInputs(); renderAll();
-  $('#loader').open=!!res.bad.length||!ok; toast(t);
-}
 
 /* ---------- filtros ---------- */
 const terms=s=>String(s).split(/[,;\n]+/).map(U).filter(Boolean);
@@ -481,7 +523,7 @@ function renderNoteBox(){
 function toast(t){const e=$('#toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2200)}
 
 function renderStatus(){
-  $('#status').textContent=rows.length?`${nf(rows.length)} filas · ${nf(byLoc.size)} ubicaciones · ${meta?.label==='ejemplo'?'DATOS DE EJEMPLO (extracto de 1 de cada 10 filas, SKU cifrados)':'cargado '+fdate(meta?.ts)}`:'Sin datos cargados';
+  $('#status').textContent=rows.length?`${nf(rows.length)} filas · ${nf(byLoc.size)} ubicaciones · ${meta?.label==='ejemplo'?'DATOS DE EJEMPLO · ':''}corte ${meta?.cutoff||'no indicada'} · cargado ${fdate(meta?.ts)}`:'Sin datos cargados';
   if(!rows.length) $('#loader').open=true;
 }
 
@@ -637,9 +679,9 @@ async function copy(text){
 }
 
 /* ---------- eventos ---------- */
-$('#btnLoad').addEventListener('click',()=>{const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} try{applyLoaded(parseText(t),'pegado')}catch(err){$('#loadMsg').className='msg err';$('#loadMsg').textContent=err.message}});
+$('#btnLoad').addEventListener('click',()=>{pendingLoad=null;renderLoadPreview();loadGeneration++;const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} try{previewLoad(parseText(t),'pegado')}catch(err){$('#loadMsg').className='msg err';$('#loadMsg').textContent=err.message}});
 $('#file').addEventListener('change',async e=>{
-  const f=e.target.files[0]; if(!f) return; const generation=loadGeneration;
+  const f=e.target.files[0]; if(!f) return;pendingLoad=null;renderLoadPreview();const generation=++loadGeneration;
   const msg=$('#loadMsg'); msg.className='msg'; msg.textContent='Leyendo archivo…';
   try{
     const bytes=await f.arrayBuffer(); if(generation!==loadGeneration) return;
@@ -647,31 +689,31 @@ $('#file').addEventListener('change',async e=>{
       let text;
       try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
       catch(e){throw new Error('El archivo no está en UTF-8. Guárdalo como CSV UTF-8 y vuelve a intentarlo.')}
-      applyLoaded(parseText(text),f.name);
+      previewLoad(parseText(text),f.name);
     }else{
       if(!window.XLSX) throw new Error('No se pudo cargar el lector de Excel; pega las filas en su lugar.');
       const wb=XLSX.read(bytes,{type:'array'});
       const name=wb.SheetNames.find(n=>/existencias/i.test(n))||wb.SheetNames[0];
-      applyLoaded(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name);
+      previewLoad(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name);
     }
   }catch(err){if(generation===loadGeneration){msg.className='msg err';msg.textContent='Error al leer el archivo: '+err.message}}
   e.target.value='';
 });
 async function loadExample(){
-  const msg=$('#loadMsg'), generation=loadGeneration;
+  const msg=$('#loadMsg'), generation=++loadGeneration;
   try{
     const r=await fetch('datos-ejemplo.csv'); if(!r.ok) throw new Error('HTTP '+r.status);
     const text=await r.text(); if(generation!==loadGeneration) return;
-    applyLoaded(parseText(text),'ejemplo');
+    previewLoad(parseText(text),'ejemplo');
   }catch(err){if(generation===loadGeneration){msg.className='msg err';msg.textContent='No se pudieron cargar los datos de ejemplo: '+err.message}}
 }
-$('#btnExample').addEventListener('click',loadExample);
+$('#btnExample').addEventListener('click',()=>{pendingLoad=null;renderLoadPreview();loadExample()});
 $('#btnFillEx').addEventListener('click',()=>{$('#paste').value=$('#exLayout').textContent;$('#paste').focus()});
 // Incrementa al borrar para ignorar lecturas de archivos o ejemplos aún en curso.
 let loadGeneration=0;
 $('#btnWipeAll').addEventListener('click',()=>{
   if(!confirm('Se borrarán de este navegador el inventario, todas las observaciones y los filtros guardados de esta aplicación. No se pueden recuperar. Cierra las otras pestañas del visor antes de continuar. ¿Quieres borrarlos?')) return;
-  loadGeneration++;
+  loadGeneration++;pendingLoad=null;loadUndo=null;renderLoadPreview();renderLoadUndo();
   let ok=true;
   try{
     // No usar localStorage.clear(): el dominio puede alojar otras aplicaciones.
@@ -694,6 +736,7 @@ $('#btnWipe').addEventListener('click',()=>{
   const b=$('#btnWipe');
   if(!b._arm){b._arm=1;b.textContent='¿Seguro? Pulsa otra vez';setTimeout(()=>{b._arm=0;b.textContent='Borrar datos cargados'},3000);return}
   b._arm=0;b.textContent='Borrar datos cargados';
+  loadGeneration++;pendingLoad=null;loadUndo=null;renderLoadPreview();renderLoadUndo();
   rows=[];meta=null;index();store.del(LS.d);F=defaultF();setInputs();renderAll();toast('Datos borrados (las observaciones se conservan)');
 });
 
@@ -756,13 +799,13 @@ $('#undoClose').addEventListener('click',()=>{undo=null;$('#undoBar').hidden=tru
 function boot(d){
   d=d||{};
   const saved=store.get(LS.d);
-  if(saved&&Array.isArray(saved.rows)){rows=saved.rows.map(([c,u,s,a,q])=>({c,u,s,a,q}));meta={ts:saved.ts,label:saved.label}}
+  if(saved&&Array.isArray(saved.rows)){rows=saved.rows.map(([c,u,s,a,q])=>({c,u,s,a,q}));meta={ts:saved.ts,label:saved.label,cutoff:saved.cutoff||null};if(saved.backup&&Object.prototype.hasOwnProperty.call(saved.backup,'saved'))loadUndo={saved:saved.backup.saved}}
   index();
   notas=store.get(LS.n)||[];
   const sf=store.get(LS.f)||{};
   F={...defaultF(),...(d.F||sf.F||{})}; tab=d.tab||sf.tab||'inv'; view=d.view||sf.view||'ubic'; drafts=d.drafts||{}; showAll=!!(d.showAll??sf.showAll); skuSort=d.skuSort||sf.skuSort||'az';
   if(rows.length) $('#loader').open=false;
-  setInputs(); renderAll(false);
+  setInputs(); renderAll(false);renderLoadUndo();
 }
 const hot=window.claude?.hot;
 try{hot?.snapshot?.(()=>({F,tab,view,drafts,showAll,skuSort}))}catch(e){}

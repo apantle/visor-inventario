@@ -7,6 +7,8 @@ Página estática (HTML + JavaScript, sin servidor ni compilación) para consult
 - Vista por ubicación, por SKU y tabla plana.
 - Reportes por cuenta (copiables a Excel) y observaciones ligadas a una ubicación o a una búsqueda.
 - Los datos y las observaciones se guardan solo en el navegador del dispositivo.
+- La importación muestra una vista previa, rechazos con causa y conserva el respaldo anterior hasta aceptar o deshacer el reemplazo.
+- Se puede registrar la fecha de corte del reporte, separada de la fecha de carga.
 
 ## Contenido
 
@@ -16,6 +18,10 @@ Página estática (HTML + JavaScript, sin servidor ni compilación) para consult
 | `datos-ejemplo.csv` | Extracto de ejemplo: 1 de cada 10 filas del reporte de existencias, con SKU cifrados y cuentas renombradas. |
 | `xlsx.full.min.js` | Lector de `.xlsx` (SheetJS 0.18.5, licencia Apache 2.0 en `LICENSE-xlsx.txt`). |
 | `sw.js`, `manifest.webmanifest`, `*.png` | Modo sin internet e instalación en la pantalla de inicio. |
+
+## Uso seguro y privacidad
+
+El inventario y las observaciones se guardan localmente en el navegador; no se sincronizan con el servidor. Aun así, cualquier persona que use el mismo perfil del navegador puede verlos. **No cargues inventario real en equipos o perfiles compartidos; cierra el visor y borra sus datos locales al terminar si el dispositivo no es tuyo.** La página ofrece «Borrar datos locales de la app». La política CSP del HTML restringe recursos y conexiones a este mismo sitio; no convierte un dispositivo compartido en seguro.
 
 ## Antes de publicar: privacidad
 
@@ -53,7 +59,11 @@ Una fila por combinación de cuenta, ubicación, SKU y almacén, con estas colum
 Cuenta  Ubicación  SKU  Almacén  Cantidad
 ```
 
-La página muestra un ejemplo con filas del extracto en «Cargar reporte de existencias» → «Formato esperado del reporte». Se puede pegar desde Excel o subir un `.xlsx` o `.csv`. Sin encabezados se asume ese orden de columnas.
+La página muestra un ejemplo con filas del extracto en «Cargar reporte de existencias» → «Formato esperado del reporte». Se puede pegar desde Excel o subir un `.xlsx` o un `.csv`/`.tsv` UTF-8. El CSV admite campos entrecomillados, comillas escapadas y saltos de línea en campos; se detectan coma, punto y coma o tabulador. Sin encabezados se asume ese orden de columnas. La vista previa compara filas, piezas, ubicaciones y cuentas contra lo que ya está cargado, lista las filas rechazadas con su causa y no reemplaza el inventario hasta confirmar. Después de reemplazar, el respaldo anterior permanece en el almacenamiento local incluso al recargar, hasta pulsar «Aceptar carga y liberar respaldo» o «Deshacer carga». Guardar ambos conjuntos requiere espacio adicional; si falla, no se reemplazan los datos. La fecha de corte es independiente de la fecha y hora de carga.
+
+## Casos de regresión de importación
+
+Las muestras ficticias `tests-import-quoted.csv` y `tests-import-quantities.csv` en la raíz comprueban comas entrecomilladas, BOM/CRLF, comillas dobles escapadas, un salto de línea en un campo, separadores de coma y punto y coma, filas inválidas, cantidades agrupadas (`1,200`) y cantidades ambiguas (`1,5`). También se debe comprobar por separado el separador de tabulador. También comprobar: cancelar vista previa no cambia el inventario; confirmar lo reemplaza; Deshacer restaura el inventario anterior y su fecha de corte; importar no elimina observaciones.
 
 ## Reglas de ubicaciones
 
@@ -66,4 +76,4 @@ Salen de las notas del proyecto de consolidación y pueden cambiar. Están junta
 
 ## Almacenamiento local
 
-Las claves usan el prefijo `visorinv.` para no chocar con otras páginas del mismo `usuario.github.io`. Los datos son por navegador y por dispositivo: no se comparten entre equipos.
+Cierra otras pestañas del visor antes de importar o borrar para evitar que sobrescriban datos. Las claves usan el prefijo `visorinv.` para no chocar con otras páginas del mismo `usuario.github.io`. Los datos son por navegador y por dispositivo: no se comparten entre equipos.
