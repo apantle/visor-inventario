@@ -19,9 +19,13 @@ Página estática (HTML + JavaScript, sin servidor ni compilación) para consult
 | `xlsx.full.min.js` | Lector de `.xlsx` (SheetJS 0.18.5, licencia Apache 2.0 en `LICENSE-xlsx.txt`). |
 | `sw.js`, `manifest.webmanifest`, `*.png` | Modo sin internet e instalación en la pantalla de inicio. |
 
+## Tutorial interactivo
+
+En el botón «Tutorial» se abre un recorrido de 10 pasos. Resalta cada zona de la pantalla, puede saltar temporalmente a reportes/observaciones y vuelve a la pestaña previa al cerrarse. No carga ni modifica inventario por sí solo. Se puede avanzar con el botón o las flechas del teclado y salir con Escape.
+
 ## Uso seguro y privacidad
 
-El inventario y las observaciones se guardan localmente en el navegador; no se sincronizan con el servidor. Aun así, cualquier persona que use el mismo perfil del navegador puede verlos. **No cargues inventario real en equipos o perfiles compartidos; cierra el visor y borra sus datos locales al terminar si el dispositivo no es tuyo.** La página ofrece «Borrar datos locales de la app». La política CSP del HTML restringe recursos y conexiones a este mismo sitio; no convierte un dispositivo compartido en seguro.
+El inventario y las observaciones se guardan localmente en el navegador; no se sincronizan con el servidor. Aun así, cualquier persona que use el mismo perfil del navegador puede verlos. **No cargues inventario real en equipos o perfiles compartidos; cierra el visor y borra sus datos locales al terminar si el dispositivo no es tuyo.** La página ofrece «Borrar datos locales del app». La política CSP del HTML restringe recursos y conexiones a este mismo sitio; no convierte un dispositivo compartido en seguro.
 
 ## Antes de publicar: privacidad
 

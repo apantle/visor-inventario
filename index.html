@@ -28,6 +28,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 
 <style>
 .top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+.top>.row{justify-content:flex-end}
 .top h1{font-size:20px;margin:0}
 .stat{color:var(--mut);font-size:13px}
 .btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 12px;cursor:pointer;min-height:38px}
@@ -37,10 +38,14 @@ button,input,select,textarea{font:inherit;color:inherit}
 .btn.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .btn[disabled]{opacity:.5;cursor:not-allowed}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:14px;z-index:9;max-width:90vw}
+#tourShade{position:fixed;inset:0;background:#1119;z-index:20}
+#tourCard{position:fixed;z-index:22;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(560px,calc(100vw - 28px));max-height:45vh;overflow:auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 36px #0005;padding:16px;display:grid;gap:10px}
+#tourCard h2{font-size:18px;margin:0}#tourCard p{margin:0}.tour-highlight{position:relative!important;z-index:21!important;outline:4px solid var(--acc)!important;outline-offset:3px!important;box-shadow:0 0 0 9999px #1119!important;border-radius:8px;pointer-events:none!important}
+@media(prefers-reduced-motion:no-preference){#tourCard{animation:tour-in .18s ease-out}@keyframes tour-in{from{transform:translate(-50%,12px);opacity:.5}to{transform:translate(-50%,0);opacity:1}}}
 </style>
 <div class="top">
   <h1>Visor de inventario por ubicación</h1>
-  <div class="stat" id="status">Sin datos cargados</div>
+  <div class="row"><div class="stat" id="status">Sin datos cargados</div><button class="btn sm" id="btnTutorial" aria-haspopup="dialog">Tutorial</button></div>
 </div>
 
 <style>
@@ -88,9 +93,9 @@ cuenta1	aclaraciones	BANCO-7BN	Saldos A	1</pre>
       <label class="btn">Subir archivo (.xlsx, .csv)<input type="file" id="file" accept=".xlsx,.xls,.csv,.tsv,.txt" hidden></label>
       <button class="btn" id="btnExample">Cargar datos de ejemplo</button>
       <button class="btn" id="btnWipe">Borrar datos cargados</button>
-      <button class="btn danger" id="btnWipeAll">Borrar datos locales de la app</button>
+      <button class="btn danger" id="btnWipeAll">Borrar datos locales del app</button>
     </div>
-    <div class="msg">Borrar datos locales elimina el inventario, las observaciones y los filtros de este navegador. No afecta otros dispositivos ni otras aplicaciones. Cierra otras pestañas de este visor antes de borrar.</div>
+    <div class="msg">Borrar los datos locales del app elimina el inventario, las observaciones y los filtros de este navegador. No afecta otros dispositivos ni otras aplicaciones. Cierra otras pestañas de este visor antes de borrar.</div>
     <div class="msg" id="loadMsg" role="status" aria-live="polite"></div>
     <section id="loadPreview" class="preview" hidden aria-live="polite"></section>
     <section id="loadUndo" class="preview" hidden></section>
@@ -710,10 +715,38 @@ async function loadExample(){
 }
 $('#btnExample').addEventListener('click',()=>{pendingLoad=null;renderLoadPreview();loadExample()});
 $('#btnFillEx').addEventListener('click',()=>{$('#paste').value=$('#exLayout').textContent;$('#paste').focus()});
+
+const tourSteps=[
+ {title:'1 de 10 · Cargar un reporte',target:'#btnExample',tab:'inv',text:'Pega filas copiadas de Excel o sube un XLSX o CSV UTF-8. El inventario actual no se cambia al seleccionar un archivo: primero revisa la vista previa y después confirma. Puedes usar «Cargar datos de ejemplo», pero recuerda que ese archivo público conserva ubicaciones y cantidades reales.',tip:'No cargues información real en un dispositivo compartido.'},
+ {title:'2 de 10 · Revisar la vista previa',target:'#btnLoad',tab:'inv',text:'Al pegar datos, pulsa «Cargar pegado». La vista previa compara filas, piezas, ubicaciones y cuentas, muestra rechazos y sus causas. Cancelar deja el inventario actual intacto.',tip:'Una coma en cantidad solo se acepta como agrupador de miles: 1,200.'},
+ {title:'3 de 10 · Buscar ubicación',target:'#fUbic',tab:'inv',text:'Escribe una ubicación completa o parte de ella. Puedes elegir «Contiene», «Empieza con» o «Exacta»; la búsqueda normaliza mayúsculas y espacios.'},
+ {title:'4 de 10 · Buscar SKU',target:'#fSku',tab:'inv',text:'Busca por código de artículo. Las búsquedas de ubicación y SKU se pueden combinar para reducir los resultados.'},
+ {title:'5 de 10 · Entender las alertas',target:'#tipoChips',tab:'inv',text:'Usa estos filtros para separar racks válidos, ubicaciones especiales, pasillos no documentados y ubicaciones dudosas. Son señales para revisar, no correcciones automáticas.'},
+ {title:'6 de 10 · Detectar mezclas',target:'#fmAlm',tab:'inv',text:'Activa «mezcla de almacenes» o «mezcla de cuentas» para encontrar ubicaciones con más de un valor. Confirma con el proceso del almacén: una mezcla no siempre es un error.'},
+ {title:'7 de 10 · Leer y explorar resultados',target:'#results',tab:'inv',text:'Abre una ubicación para ver el detalle. Cambia entre vista por ubicación, por SKU y tabla plana; una observación puede quedar ligada a una ubicación o a una búsqueda.'},
+ {title:'8 de 10 · Reportes por cuenta',target:'#tabs',tab:'rep',text:'Abre «Reportes por cuenta» para ver filas, piezas, SKU, ubicaciones y almacenes del filtro actual. Puedes copiar el resumen o las filas para Excel.'},
+ {title:'9 de 10 · Observaciones',target:'#p-obs',tab:'obs',text:'Las notas se guardan solo en este navegador. Puedes buscarlas y copiar todas como JSON para respaldarlas. Haz una copia antes de limpiar datos del navegador o cambiar de dispositivo.'},
+ {title:'10 de 10 · Corte y privacidad',target:'#btnWipeAll',tab:'inv',text:'La fecha de corte se captura en la vista previa y se muestra por separado de cuándo se cargó. El inventario no se sube, pero quien use este mismo perfil del navegador podría verlo. El botón destacado borra los datos locales del app en este navegador; no borra copias en otros dispositivos.',tip:'El CSV público de ejemplo conserva ubicaciones y cantidades reales; no lo consideres anónimo.'}
+];
+let tourIndex=0,tourReturnTab='inv',tourLoaderOpen=true;
+function tourRender(){
+ document.querySelectorAll('.tour-highlight').forEach(el=>el.classList.remove('tour-highlight'));
+ const step=tourSteps[tourIndex];if(step.target==='#btnExample'||step.target==='#btnLoad'||step.target==='#btnWipeAll')$('#loader').open=true;tab=step.tab;setInputs();if(tab==='rep')renderReport();if(tab==='obs')renderObs();
+ const target=document.querySelector(step.target);if(target){target.classList.add('tour-highlight');target.scrollIntoView({behavior:'smooth',block:'center'});}
+ let shade=document.getElementById('tourShade');if(!shade){shade=document.createElement('div');shade.id='tourShade';shade.addEventListener('click',tourClose);document.body.appendChild(shade)}
+ let card=document.getElementById('tourCard');if(!card){card=document.createElement('section');card.id='tourCard';card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-labelledby','tourTitle');document.body.appendChild(card)}
+ card.innerHTML=`<h2 id="tourTitle"></h2><p id="tourText"></p><p class="msg" id="tourTip"></p><div class="row"><button class="btn sm" id="tourPrev">Anterior</button><span class="msg" id="tourCount"></span><button class="btn sm pri" id="tourNext">Siguiente</button><button class="btn sm" id="tourExit">Cerrar tutorial</button></div>`;
+ card.querySelector('#tourTitle').textContent=step.title;card.querySelector('#tourText').textContent=step.text;card.querySelector('#tourTip').textContent=step.tip||'';card.querySelector('#tourTip').hidden=!step.tip;card.querySelector('#tourCount').textContent=`${tourIndex+1} / ${tourSteps.length}`;card.querySelector('#tourPrev').disabled=tourIndex===0;card.querySelector('#tourNext').textContent=tourIndex===tourSteps.length-1?'Terminar':'Siguiente';card.querySelector('#tourPrev').onclick=()=>{if(tourIndex>0){tourIndex--;tourRender()}};card.querySelector('#tourNext').onclick=()=>{if(tourIndex<tourSteps.length-1){tourIndex++;tourRender()}else tourClose()};card.querySelector('#tourExit').onclick=tourClose;card.querySelector('#tourNext').focus();
+}
+function tourOpen(){tourReturnTab=tab;tourLoaderOpen=$('#loader').open;tourIndex=0;tourRender()}
+function tourClose(){document.querySelectorAll('.tour-highlight').forEach(el=>el.classList.remove('tour-highlight'));document.getElementById('tourCard')?.remove();document.getElementById('tourShade')?.remove();$('#loader').open=tourLoaderOpen;tab=tourReturnTab;setInputs();if(tab==='rep')renderReport();if(tab==='obs')renderObs();$('#btnTutorial').focus()}
+$('#btnTutorial').addEventListener('click',tourOpen);
+document.addEventListener('keydown',e=>{if(!document.getElementById('tourCard'))return;if(e.key==='Escape'){tourClose();return}if(e.key==='Tab'){const buttons=[...document.querySelectorAll('#tourCard button:not([disabled])')];const i=buttons.indexOf(document.activeElement);e.preventDefault();buttons[(i+(e.shiftKey?-1:1)+buttons.length)%buttons.length]?.focus();return}if(e.key==='ArrowRight')document.getElementById('tourNext')?.click();if(e.key==='ArrowLeft')document.getElementById('tourPrev')?.click()});
+
 // Incrementa al borrar para ignorar lecturas de archivos o ejemplos aún en curso.
 let loadGeneration=0;
 $('#btnWipeAll').addEventListener('click',()=>{
-  if(!confirm('Se borrarán de este navegador el inventario, todas las observaciones y los filtros guardados de esta aplicación. No se pueden recuperar. Cierra las otras pestañas del visor antes de continuar. ¿Quieres borrarlos?')) return;
+  if(!confirm('Se borrarán de este navegador el inventario, todas las observaciones y los filtros guardados del app. No se pueden recuperar. Cierra las otras pestañas del visor antes de continuar. ¿Quieres borrarlos?')) return;
   loadGeneration++;pendingLoad=null;loadUndo=null;renderLoadPreview();renderLoadUndo();
   let ok=true;
   try{
@@ -730,7 +763,7 @@ $('#btnWipeAll').addEventListener('click',()=>{
   $('#cbText').value='';$('#cbBox').hidden=true;
   setInputs();renderAll(false);
   const msg=$('#loadMsg');msg.className=ok?'msg':'msg err';
-  msg.textContent=ok?'Datos locales de la aplicación borrados en este navegador.':'No se pudieron borrar todos los datos locales. Revisa el almacenamiento del navegador.';
+  msg.textContent=ok?'Datos locales del app borrados en este navegador.':'No se pudieron borrar todos los datos locales. Revisa el almacenamiento del navegador.';
   toast(msg.textContent);
 });
 $('#btnWipe').addEventListener('click',()=>{
