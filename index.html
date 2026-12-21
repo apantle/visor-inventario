@@ -4,7 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Visor de inventario por ubicación</title>
-<meta name="claude:search" content="Visor de inventario de almacén: carga un reporte de existencias por ubicación (pegado desde Excel o archivo CSV/XLSX), filtra por ubicación y SKU con búsqueda parcial, resalta ubicaciones con mezcla de almacenes o cuentas y genera reportes por cuenta. Permite guardar observaciones ligadas a una ubicación o a una búsqueda en el almacenamiento local del dispositivo. Interfaz sobria, tipo tabla de control, en español. Incluye un reporte de ejemplo precargado, vista por SKU y detección de ubicaciones dudosas.">
+<meta name="description" content="Visor de inventario por ubicación: filtros, mezcla de almacenes y cuentas, reportes y observaciones guardadas en el dispositivo.">
+<meta name="theme-color" content="#0b6b57">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Inventario">
 <style>
 :root{--bg:#f6f5f1;--card:#fff;--ink:#1d2320;--mut:#66706b;--line:#dcdad2;--acc:#0b6b57;--accink:#fff;--warnbg:#fff1d6;--warn:#8a5a00;--infobg:#e1ecfa;--info:#1d4f8f;--bad:#a3261d;--soft:#eeece5;--badbg:#fde3e0}
 @media (prefers-color-scheme:dark){:root{--bg:#14181a;--card:#1d2326;--ink:#e8ece9;--mut:#9aa5a0;--line:#2d3639;--acc:#3fc1a2;--accink:#06251d;--warnbg:#3b2e10;--warn:#f0c36a;--infobg:#172a40;--info:#8fb8ee;--bad:#ff8a80;--soft:#252d30;--badbg:#3d1a17}}
@@ -18,7 +24,6 @@ button,input,select,textarea{font:inherit;color:inherit}
 </head>
 <body>
 <main>
-<div style="background:#fff1d6;color:#4e3700;border:1px solid #d5ab4e;border-radius:8px;padding:10px;margin-bottom:12px"><strong>Demostración pública:</strong> los datos de ejemplo son ficticios. No subas información sensible desde dispositivos compartidos. Los datos y observaciones quedan en este navegador; no se sincronizan. Esta versión no incluye todas las correcciones del roadmap.</div>
 
 <style>
 .top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:baseline;justify-content:space-between;margin-bottom:10px}
@@ -45,11 +50,30 @@ details.load>summary{cursor:pointer;padding:10px 14px;font-weight:600}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .msg{font-size:13px;color:var(--mut)}
 .msg.err{color:var(--bad)}
+.ex{margin:6px 0;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;overflow-x:auto;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre}
+code{font:12px ui-monospace,Menlo,Consolas,monospace;background:var(--soft);padding:0 4px;border-radius:4px}
 </style>
 <details class="load" id="loader" open>
   <summary>Cargar reporte de existencias</summary>
   <div class="loadbody">
     <div class="msg">Pega las filas copiadas de Excel (con encabezados Cuenta, Ubicación, SKU, Almacén, Cantidad) o sube el archivo. Sin encabezados se asume ese mismo orden de columnas. Las ubicaciones se unifican en mayúsculas (mp01a1 = MP01A1).</div>
+    <details class="rules" id="layoutHelp"><summary>Formato esperado del reporte (ver ejemplo)</summary>
+      <div>Una fila por cada combinación de cuenta, ubicación, SKU y almacén. Estos son los datos que usa la herramienta:</div>
+      <ul>
+        <li><b>Cuenta:</b> el sistema de donde sale la fila (en este ejemplo: <code>cuenta1</code> y <code>cuenta2</code>).</li>
+        <li><b>Ubicación:</b> un rack (<code>MP01A1</code>: pasillo, posición, lado y nivel) o un nombre especial (<code>ACLARACIONES</code>, <code>PATIO</code>). Mayúsculas y minúsculas se unifican.</li>
+        <li><b>SKU:</b> el código del artículo.</li>
+        <li><b>Almacén:</b> <code>Saldos A</code>, <code>Saldos B</code>, <code>Garantias</code> o <code>Merma</code>. Si una misma ubicación aparece con almacenes o cuentas distintos, se marca como mezcla.</li>
+        <li><b>Cantidad:</b> piezas, un número entero.</li>
+      </ul>
+      <div>Ejemplo (filas del extracto de ejemplo, con los SKU cifrados; las columnas van separadas por tabulador al copiar desde Excel):</div>
+      <pre class="ex" id="exLayout">Cuenta	Ubicación	SKU	Almacén	Cantidad
+cuenta2	ma28a6	BANCO-9A	Garantias	1
+cuenta1	MA28A6	LAMB-9AZ	Saldos B	1
+cuenta1	aclaraciones	508-ZM	Saldos A	2
+cuenta1	aclaraciones	BANCO-7BN	Saldos A	1</pre>
+      <div class="row"><button class="btn sm" id="btnFillEx">Poner este ejemplo en el cuadro de abajo</button></div>
+    </details>
     <textarea id="paste" placeholder="Pega aquí desde Excel…" spellcheck="false"></textarea>
     <div class="row">
       <button class="btn pri" id="btnLoad">Cargar pegado</button>
@@ -84,7 +108,7 @@ details.load>summary{cursor:pointer;padding:10px 14px;font-weight:600}
   <div class="fgrid">
     <div><label for="fUbic">Ubicación (parcial; varias separadas por coma)</label><input id="fUbic" placeholder="MP01, MQS12" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
     <div><label for="fModo">Coincidencia de ubicación</label><select id="fModo"><option value="contiene">Contiene</option><option value="empieza">Empieza con</option><option value="exacta">Exacta</option></select></div>
-    <div><label for="fSku">SKU (parcial; varios separados por coma)</label><input id="fSku" placeholder="SILLA, CAMA-13" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
+    <div><label for="fSku">SKU (parcial; varios separados por coma)</label><input id="fSku" placeholder="SILLA, BANCO" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"></div>
   </div>
   <div class="chiprow"><span>Cuenta</span><span id="ctaChips"></span></div>
   <div class="chiprow"><span>Almacén</span><span id="almChips"></span></div>
@@ -208,7 +232,7 @@ tr.off td{opacity:.55;font-style:italic}
 
 </main>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="xlsx.full.min.js"></script>
 <script>
 (()=>{
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -217,7 +241,7 @@ const norm=s=>String(s??'').trim();
 const U=s=>norm(s).toUpperCase().replace(/\s+/g,'');
 const nf=n=>Number(n).toLocaleString('es-MX');
 const fdate=iso=>{try{return new Date(iso).toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'})}catch(e){return iso}};
-const LS={d:'inv.datos.v1',n:'inv.notas.v1',f:'inv.filtros.v1'};
+const LS={d:'visorinv.datos.v1',n:'visorinv.notas.v1',f:'visorinv.filtros.v1'};
 const store={
   get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},
@@ -401,7 +425,7 @@ function renderNoteBox(){
 function toast(t){const e=$('#toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2200)}
 
 function renderStatus(){
-  $('#status').textContent=rows.length?`${nf(rows.length)} filas · ${nf(byLoc.size)} ubicaciones · ${meta?.label==='ejemplo'?'DATOS FICTICIOS DE EJEMPLO':'cargado '+fdate(meta?.ts)}`:'Sin datos cargados';
+  $('#status').textContent=rows.length?`${nf(rows.length)} filas · ${nf(byLoc.size)} ubicaciones · ${meta?.label==='ejemplo'?'DATOS DE EJEMPLO (extracto de 1 de cada 10 filas, SKU cifrados)':'cargado '+fdate(meta?.ts)}`:'Sin datos cargados';
   if(!rows.length) $('#loader').open=true;
 }
 
@@ -572,11 +596,12 @@ $('#file').addEventListener('change',async e=>{
 async function loadExample(){
   const msg=$('#loadMsg');
   try{
-    const r=await fetch('datos-ejemplo.csv?v=20261220-2'); if(!r.ok) throw new Error('HTTP '+r.status);
+    const r=await fetch('datos-ejemplo.csv'); if(!r.ok) throw new Error('HTTP '+r.status);
     applyLoaded(parseText(await r.text()),'ejemplo');
   }catch(err){msg.className='msg err';msg.textContent='No se pudieron cargar los datos de ejemplo: '+err.message}
 }
 $('#btnExample').addEventListener('click',loadExample);
+$('#btnFillEx').addEventListener('click',()=>{$('#paste').value=$('#exLayout').textContent;$('#paste').focus()});
 $('#btnWipe').addEventListener('click',()=>{
   const b=$('#btnWipe');
   if(!b._arm){b._arm=1;b.textContent='¿Seguro? Pulsa otra vez';setTimeout(()=>{b._arm=0;b.textContent='Borrar datos cargados'},3000);return}
@@ -657,5 +682,6 @@ try{hot?.snapshot?.(()=>({F,tab,view,drafts,showAll,skuSort}))}catch(e){}
 hot?.ready?hot.ready(boot):boot(hot?.data??{});
 })();
 </script>
+<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}</script>
 </body>
 </html>
