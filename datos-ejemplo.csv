@@ -1,6 +1,49 @@
-Cuenta,Ubicación,SKU,Almacén,Cantidad
-cuenta-demo-a,MA01A1,DEMO-001,Saldos demo A,4
-cuenta-demo-b,MA01A1,DEMO-002,Saldos demo B,2
-cuenta-demo-a,MA01A2,DEMO-001,Saldos demo A,3
-cuenta-demo-b,MRS02B3,DEMO-003,Garantía demo,1
-cuenta-demo-a,MP34A1,DEMO-004,Saldos demo A,2
+﻿Cuenta,Ubicación,SKU,Almacén,Cantidad
+goc,MF22B6,STOOL-RJ,Saldos,2
+goc,MB07A2,CHAIR-BC2,Saldos,2
+goc,Faltantes,CHAIR-BC,Saldos,3
+goc,MD12B4,BED-BC,Saldos,1
+goc,MD12B4,CHAIR-NG,Garantía,3
+goc,MRS03A2,CHAIR-BC2,Garantía,1
+goc,MQS01A1,BED-HO,Merma,2
+goc,MQS01A1,BED-NG,Garantía,3
+easy,MA01A1,BED-VD,Merma,1
+easy,MA04B3,STOOL-VD,Saldos,3
+goc,MD12B4,STOOL-NG,Garantía,3
+goc,Faltantes,STOOL-BC,Saldos,2
+goc,MP31A5,BED-VD,Garantía,3
+easy,MA01A1,CHAIR-VD,Saldos,2
+goc,MRS03A2,BED-HO,Saldos,1
+easy,CL12B4,BED-RJ,Garantía,1
+goc,Recuperación,BED-BC,Merma,3
+goc,CL12B4,CHAIR-RJ,Garantía,2
+easy,MQS01A1,STOOL-NG,Merma,2
+easy,ME18A1,STOOL-BC,Garantía,3
+goc,CL12B4,STOOL-RJ,Garantía,1
+goc,MF22B6,STOOL-CF2,Merma,2
+easy,MRS14B7,STOOL-NG,Saldos,1
+goc,CL12B4,CHAIR-BC,Garantía,2
+goc,MQS01A1,CHAIR-NG,Saldos,2
+easy,MC101A1,BED-VD,Saldos,3
+goc,MD12B4,BED-NG,Saldos,3
+easy,ME18A1,CHAIR-BC,Merma,2
+goc,MA01A1,STOOL-CF2,Garantía,1
+goc,CL12B4,STOOL-CF2,Saldos,3
+goc,CL05A3,BED-BC,Garantía,1
+goc,MB07A2,STOOL-CF,Saldos,1
+easy,MRS14B7,CHAIR-NG,Merma,3
+goc,MQS01A1,STOOL-CF,Garantía,2
+goc,MC101A1,CHAIR-VD,Garantía,2
+goc,MA01A1,BED-RJ,Merma,2
+easy,CL12B4,STOOL-BC,Merma,2
+easy,MRS03A2,STOOL-VD,Garantía,3
+easy,MF22B6,BED-RJ,Saldos,3
+easy,MRS03A2,STOOL-CF,Merma,1
+goc,MA01A1,STOOL-RJ,Merma,1
+easy,MA01A1,CHAIR-RJ,Merma,1
+easy,MP31A5,CHAIR-VD,Merma,1
+easy,MF22B6,CHAIR-RJ,Saldos,2
+easy,MQS01A1,CHAIR-BC2,Merma,1
+easy,MB07A2,BED-HO,Garantía,1
+easy,MC208B7,STOOL-VD,Merma,3
+goc,MRS14B7,BED-NG,Merma,3
