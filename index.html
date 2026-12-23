@@ -272,11 +272,11 @@ const pluginFilters=new Map(), pluginActions=new Map();
 const VisorHooks={
  addFilter(name,fn){if(typeof fn!=='function')throw new TypeError('El hook requiere una función');if(!pluginFilters.has(name))pluginFilters.set(name,[]);pluginFilters.get(name).push(fn)},
  addAction(name,fn){if(typeof fn!=='function')throw new TypeError('El hook requiere una función');if(!pluginActions.has(name))pluginActions.set(name,[]);pluginActions.get(name).push(fn)},
- applyPlugin(name,value,context={}){let v=value;for(const fn of pluginFilters.get(name)||[]){try{const next=fn(v,context);if(next!==undefined)v=next}catch(e){console.error('Plugin filter '+name,e)}}return v},
+ applyFilter(name,value,context={}){let v=value;for(const fn of pluginFilters.get(name)||[]){try{const next=fn(v,context);if(next===undefined)continue;if(name==='filterInventoryRows'&&(!Array.isArray(next)||!Array.isArray(v)||next.some(row=>!v.includes(row))))continue;if(name==='ignoreMixAlert'&&typeof next!=='boolean')continue;v=next}catch(e){console.error('Plugin filter '+name,e)}}return v},
  doAction(name,context={}){for(const fn of pluginActions.get(name)||[]){try{fn(context)}catch(e){console.error('Plugin action '+name,e)}}}
 };
 window.VisorHooks=VisorHooks;
-window.applyPlugin=(name,value,context)=>VisorHooks.applyPlugin(name,value,context);
+window.applyFilter=(name,value,context)=>VisorHooks.applyFilter(name,value,context);
 window.doAction=(name,context)=>VisorHooks.doAction(name,context);
 function loadProfilePlugin(){
  if(!PROFILE)return Promise.resolve(false);
@@ -285,7 +285,7 @@ function loadProfilePlugin(){
 const profilePluginReady=loadProfilePlugin();
 function pluginContextRows(rs){return rs.map(r=>Object.freeze({...r}))}
 function visibleRowsFor(sourceRows){
- const clones=pluginContextRows(sourceRows),selected=VisorHooks.applyPlugin('filterInventoryRows',clones.slice(),{profile:PROFILE||'default'});
+ const clones=pluginContextRows(sourceRows),selected=VisorHooks.applyFilter('filterInventoryRows',Object.freeze(clones.slice()),Object.freeze({profile:PROFILE||'default'}));
  if(!Array.isArray(selected))return sourceRows;
  const keep=new Set(selected);return sourceRows.filter((_,i)=>keep.has(clones[i]));
 }
@@ -294,7 +294,7 @@ function hasMix(location,kind){
  const g=byLoc.get(location);if(!g)return false;
  const list=kind==='almacen'?[...g.alms]:[...g.ctas];if(list.length<2)return false;
  const context=Object.freeze({profile:PROFILE||'default',location,kind,values:Object.freeze(list.slice()),rows:Object.freeze(pluginContextRows(g.rows))});
- return !VisorHooks.applyPlugin('ignoreMixAlert',false,context);
+ return VisorHooks.applyFilter('ignoreMixAlert',false,context)!==true;
 }
 const defaultF=()=>({ubic:'',modo:'contiene',sku:'',cta:'',alm:'',tipo:'',mAlm:false,mCta:false});
 const TIPO_LABEL={rack:'racks válidos',especial:'especiales',nodoc:'pasillo no documentado',dudosa:'dudosas'};
@@ -393,7 +393,7 @@ async function previewLoad(arr,label,generation=loadGeneration){
   const res=toRows(arr),msg=$('#loadMsg');
   if(res.error){msg.className='msg err';msg.textContent=res.error;return}
   if(!res.rows.length&&!res.bad.length){pendingLoad=null;renderLoadPreview();msg.className='msg err';msg.textContent='No encontré filas.';return}
-  const visibleRows=visibleRowsFor(res.rows);pendingLoad={rows:res.rows,visibleRows,bad:res.bad,label,cutoff:''};msg.className='msg';msg.textContent='Revisa la vista previa.';renderLoadPreview();VisorHooks.doAction('afterPreview',{profile:PROFILE||'default',label,summary:Object.freeze(summarize(visibleRows)),rejected:res.bad.length});
+  const visibleRows=visibleRowsFor(res.rows);pendingLoad={rows:res.rows,visibleRows,bad:res.bad,label,cutoff:''};msg.className='msg';msg.textContent='Revisa la vista previa.';renderLoadPreview();VisorHooks.doAction('afterPreview',Object.freeze({profile:PROFILE||'default',label,summary:Object.freeze(summarize(visibleRows)),rejected:res.bad.length}));
 }
 function rejectedTSV(){return pendingLoad?['Registro\tCausa\tValores originales',...pendingLoad.bad.map(x=>[x.record,x.reasons.join('; '),x.values.join('\t')].join('\t'))].join('\n'):''}
 function renderLoadPreview(){
@@ -435,7 +435,7 @@ function commitPendingLoad(){
  const data={...next,rows:c.rows.map(r=>[r.c,r.u,r.s,r.a,r.q]),backup:{saved:old}};
  if(!store.set(LS.d,data)){msg.className='msg err';msg.textContent='No se pudo guardar junto al respaldo. Se conservaron los datos anteriores; revisa el espacio disponible.';return}
  rows=c.rows;meta=next;index();loadUndo={saved:old};pendingLoad=null;renderLoadPreview();renderLoadUndo();F=defaultF();forced=null;limit=60;exp.clear();setInputs();renderAll(false);
- msg.className=c.bad.length?'msg err':'msg';msg.textContent=`Carga confirmada: ${nf(rows.length)} filas válidas, ${nf(c.bad.length)} rechazadas; visibles ${nf(viewRows.length)} filas, ${nf(byLoc.size)} ubicaciones y ${nf(summarize(viewRows).pieces)} piezas.`;$('#loader').open=true;toast(msg.textContent);VisorHooks.doAction('afterImport',{profile:PROFILE||'default',label:meta.label,summary:Object.freeze(summarize(rows)),visible:Object.freeze(summarize(viewRows)),rejected:c.bad.length});
+ msg.className=c.bad.length?'msg err':'msg';msg.textContent=`Carga confirmada: ${nf(rows.length)} filas válidas, ${nf(c.bad.length)} rechazadas; visibles ${nf(viewRows.length)} filas, ${nf(byLoc.size)} ubicaciones y ${nf(summarize(viewRows).pieces)} piezas.`;$('#loader').open=true;toast(msg.textContent);VisorHooks.doAction('afterImport',Object.freeze({profile:PROFILE||'default',label:meta.label,summary:Object.freeze(summarize(rows)),visible:Object.freeze(summarize(viewRows)),rejected:c.bad.length}));
 }
 
 /* ---------- Clasificación de ubicaciones (reglas de las notas del proyecto; ajustar aquí si cambian) ---------- */
@@ -701,7 +701,7 @@ function renderObs(){
 }
 
 function renderAll(save=true){renderStatus();renderChips();renderNoteBox();renderResults();renderReport();renderObs();if(save)persist()}
-function renderFiltered(){limit=60;renderNoteBox();renderResults();renderReport();persist();const fr=filtered();VisorHooks.doAction('afterFilter',{profile:PROFILE||'default',filters:Object.freeze({...F}),rows:fr.length,locations:new Set(fr.map(r=>r.u)).size,pieces:fr.reduce((n,r)=>n+r.q,0)})}
+function renderFiltered(){limit=60;renderNoteBox();renderResults();renderReport();persist();const fr=filtered();VisorHooks.doAction('afterFilter',Object.freeze({profile:PROFILE||'default',filters:Object.freeze({...F}),rows:fr.length,locations:new Set(fr.map(r=>r.u)).size,pieces:fr.reduce((n,r)=>n+r.q,0)}))}
 
 function setInputs(){
   $('#fUbic').value=F.ubic; $('#fModo').value=F.modo; $('#fSku').value=F.sku;
@@ -880,7 +880,7 @@ function boot(d){
   F={...defaultF(),...(d.F||sf.F||{})}; tab=d.tab||sf.tab||'inv'; view=d.view||sf.view||'ubic'; drafts=d.drafts||{}; showAll=!!(d.showAll??sf.showAll); skuSort=d.skuSort||sf.skuSort||'az';
   if(rows.length) $('#loader').open=false;
   setInputs(); renderAll(false);renderLoadUndo();
-  VisorHooks.doAction('afterLoad',{profile:PROFILE||'default',rows:viewRows.length,locations:byLoc.size});
+  VisorHooks.doAction('afterLoad',Object.freeze({profile:PROFILE||'default',rows:viewRows.length,locations:byLoc.size}));
 }
 const hot=window.claude?.hot;
 try{hot?.snapshot?.(()=>({F,tab,view,drafts,showAll,skuSort}))}catch(e){}

@@ -57,27 +57,53 @@ Cada perfil conserva inventario, respaldo de carga, observaciones y filtros en c
 
 Si existe el archivo del plugin, el visor intenta cargar `https://apantle.github.io/inventario-plugins/js/alpha.js`. Se omite esa petición cuando no se especifica `perfil`. El plugin se carga antes de inicializar el visor y de procesar vistas previas para ese perfil. El repositorio del plugin y el despliegue deben estar controlados por el responsable del proyecto: JavaScript cargado por la página tiene permisos de la página y puede acceder a su almacenamiento local. Si el plugin no se encuentra o no carga, la página ignora silenciosamente esa ausencia: los hooks quedan inactivos y el visor continúa sin aplicar reglas del plugin. Las reglas de visibilidad no son un mecanismo de seguridad ni de control de acceso: si deben ser obligatorias, no se debe distribuir el inventario completo a ese navegador.
 
-API de hooks disponible para el plugin como `window.VisorHooks.addFilter(name, fn)` y `addAction(name, fn)`. Los aliases `window.applyPlugin(name, value, context)` y `window.doAction(name, context)` ejecutan filtros y acciones registrados. Hooks previstos/implementados:
+### API y contrato de hooks
 
-- `filterInventoryRows` — filtro: recibe copias de solo lectura de las filas y `{profile}`; devuelve un subconjunto de esos mismos objetos para definir qué filas son visibles. Las filas fuente no se cambian y siguen guardadas, de modo que ocultarlas es presentación, no borrado.
-- `ignoreMixAlert` — filtro: recibe valor inicial `false` y contexto `{profile, location, kind, values, rows}`. Devuelve `true` para suprimir la alerta de mezcla en esa ubicación y tipo (`almacen` o `cuenta`). Suprime la señal y el filtro de mezcla correspondiente, no borra ni reescribe filas.
-- `afterLoad` — acción al inicializar datos del perfil; contexto con perfil, filas y ubicaciones visibles.
-- `afterPreview` — acción tras construir la vista previa; contexto con perfil, origen, resumen visible y número de rechazadas.
-- `afterImport` — acción después de confirmar la carga; contexto con resumen original y visible, origen y rechazadas.
-- `afterFilter` — acción al terminar un filtrado; contexto con perfil, filtros activos y totales visibles.
+El plugin accede a `window.VisorHooks.addFilter(nombre, fn)` y `addAction(nombre, fn)`. `window.VisorHooks.applyFilter(nombre, valor, contexto)` y el alias global `window.applyFilter(...)` ejecutan filtros registrados; `window.VisorHooks.doAction(nombre, contexto)` y `window.doAction(...)` ejecutan acciones.
 
-Los hooks no añaden controles de diagnóstico a la interfaz. La configuración/explicación de reglas vive en el código y la documentación del plugin.
+Reglas comunes: los objetos y arreglos de entrada se entregan congelados como solo lectura; las filas son copias, no las filas internas del visor. Un filtro que devuelve `undefined` conserva el valor que recibió; una excepción queda aislada y no detiene la aplicación. Un filtro debe devolver el tipo esperado. En particular, resultados de `filterInventoryRows` solo pueden ser un subconjunto de los mismos objetos recibidos: no se aceptan filas nuevas. Si el resultado no es válido se conserva el valor anterior. En `ignoreMixAlert` solo se aceptan valores booleanos. Las acciones son notificaciones: sus errores tampoco bloquean el visor. Ningún hook añade diagnósticos a la interfaz.
 
-### Prueba de integración sin plugin desplegado
+| Hook | Tipo y momento | Entrada | Salida/efecto |
+|---|---|---|---|
+| `filterInventoryRows` | Filtro; al construir las filas visibles al cargar o previsualizar | `(rows, { profile })`; filas clonadas/congeladas y arreglo congelado | Subconjunto de esas mismas filas; no altera ni elimina el inventario original |
+| `ignoreMixAlert` | Filtro; al evaluar una mezcla de una ubicación | `(false, { profile, location, kind, values, rows })`; arreglos y filas congelados | `true` solo suprime alerta/filtro de mezcla; `false` o `undefined` la conserva. `kind`: `almacen` o `cuenta` |
+| `afterLoad` | Acción; al inicializar el perfil | `{ profile, rows, locations }` | Notificación; `rows` y `locations` cuentan filas/ubicaciones visibles |
+| `afterPreview` | Acción; después de construir la vista previa | `{ profile, label, summary, rejected }` | Notificación; `summary` incluye `rows`, `pieces`, `locations`, `accounts`, sobre filas visibles |
+| `afterImport` | Acción; tras confirmar la importación | `{ profile, label, summary, visible, rejected }` | Notificación; `summary` describe todas las filas originales aceptadas y `visible` el resultado después de filtros |
+| `afterFilter` | Acción; al terminar de redibujar el filtro | `{ profile, filters, rows, locations, pieces }` | Notificación de cantidades resultantes; `filters` es una copia congelada |
 
-El archivo `tests-integration-no-plugin.py` prueba el flujo con el plugin ausente usando un DOM simulado, sin cargar código de plugins. Desde la raíz del proyecto:
+Ejemplo mínimo para el repositorio del plugin:
+
+```js
+// js/alpha.js — reglas del perfil alpha; sin panel de diagnóstico en la interfaz.
+window.VisorHooks.addFilter('filterInventoryRows', (rows, { profile }) => {
+  if (profile !== 'alpha') return rows;
+  return rows.filter(row => !row.u.startsWith('ZZ'));
+});
+
+window.VisorHooks.addFilter('ignoreMixAlert', (ignore, { location, kind }) =>
+  ignore || (kind === 'almacen' && location === 'MA01A1')
+);
+
+window.VisorHooks.addAction('afterImport', ({ profile, summary }) => {
+  console.log('Carga procesada', profile, summary.rows);
+});
+
+// Ejemplo de hooks propios que el plugin puede ejecutar explícitamente:
+window.VisorHooks.addFilter('plugin:etiqueta', value => value.toUpperCase());
+window.VisorHooks.addAction('plugin:listo', ({ label }) => console.log(label));
+const label = window.applyFilter('plugin:etiqueta', 'listo', {});
+window.doAction('plugin:listo', { label });
+```
+
+La prueba de integración (`tests-integration-no-plugin.py`) cubre el visor sin cargar plugins específicos. Instala la dependencia y ejecútala así:
 
 ```sh
-python -m pip install quickjs-ng
+python -m pip install -r requirements-test.txt
 python tests-integration-no-plugin.py
 ```
 
-Esta prueba no sustituye la validación en un navegador real. Las pruebas específicas del comportamiento de cada plugin pertenecen a su propio repositorio.
+El arnés usa QuickJS y un DOM simulado; no sustituye una prueba end-to-end en navegador. Pruebas propias de cada plugin, incluyendo sus reglas concretas, pertenecen a su repositorio.
 
 
 ## Uso en el iPad, también sin internet
