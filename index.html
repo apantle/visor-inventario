@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://apantle.github.io; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Visor de inventario por ubicación</title>
 <meta name="description" content="Visor de inventario por ubicación: filtros, mezcla de almacenes y cuentas, reportes y observaciones guardadas en el dispositivo.">
@@ -95,7 +95,7 @@ cuenta1	aclaraciones	BANCO-7BN	Saldos A	1</pre>
       <button class="btn" id="btnWipe">Borrar datos cargados</button>
       <button class="btn danger" id="btnWipeAll">Borrar datos locales del app</button>
     </div>
-    <div class="msg">Borrar los datos locales del app elimina el inventario, las observaciones y los filtros de este navegador. No afecta otros dispositivos ni otras aplicaciones. Cierra otras pestañas de este visor antes de borrar.</div>
+    <div class="msg">Borrar los datos locales del app elimina el inventario, las observaciones y los filtros del perfil activo en este navegador. No afecta otros perfiles ni otros dispositivos o aplicaciones. Cierra otras pestañas de este visor antes de borrar.</div>
     <div class="msg" id="loadMsg" role="status" aria-live="polite"></div>
     <section id="loadPreview" class="preview" hidden aria-live="polite"></section>
     <section id="loadUndo" class="preview" hidden></section>
@@ -253,17 +253,70 @@ tr.off td{opacity:.55;font-style:italic}
 <script>
 (()=>{
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const requestedProfile=new URLSearchParams(location.search).get('perfil')||'';
+const INVALID_PROFILE=!!requestedProfile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(requestedProfile);
+const PROFILE=INVALID_PROFILE?'':requestedProfile.toLowerCase();
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=s=>String(s??'').trim();
 const U=s=>norm(s).toUpperCase().replace(/\s+/g,'');
 const nf=n=>Number(n).toLocaleString('es-MX');
 const fdate=iso=>{try{return new Date(iso).toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'})}catch(e){return iso}};
-const LS={d:'visorinv.datos.v1',n:'visorinv.notas.v1',f:'visorinv.filtros.v1'};
+const LS=PROFILE?{d:`visorinv.perfil.${PROFILE}.datos.v1`,n:`visorinv.perfil.${PROFILE}.notas.v1`,f:`visorinv.perfil.${PROFILE}.filtros.v1`}:{d:'visorinv.datos.v1',n:'visorinv.notas.v1',f:'visorinv.filtros.v1'};
+let viewRows=[];
 const store={
   get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}},
   del(k){try{localStorage.removeItem(k)}catch(e){}}
 };
+const pluginFilters=new Map(), pluginActions=new Map();
+const VisorHooks={
+ addFilter(name,fn){if(typeof fn!=='function')throw new TypeError('El hook requiere una función');if(!pluginFilters.has(name))pluginFilters.set(name,[]);pluginFilters.get(name).push(fn)},
+ addAction(name,fn){if(typeof fn!=='function')throw new TypeError('El hook requiere una función');if(!pluginActions.has(name))pluginActions.set(name,[]);pluginActions.get(name).push(fn)},
+ applyFilter(name,value,context={}){let v=value;for(const fn of pluginFilters.get(name)||[]){try{const next=fn(v,context);if(next===undefined)continue;if(name==='filterInventoryRows'&&(!Array.isArray(next)||!Array.isArray(v)||next.some(row=>!v.includes(row))))continue;if(name==='ignoreMixAlert'&&typeof next!=='boolean')continue;v=next}catch(e){console.error('Plugin filter '+name,e)}}return v},
+ doAction(name,context={}){for(const fn of pluginActions.get(name)||[]){try{fn(context)}catch(e){console.error('Plugin action '+name,e)}}}
+};
+window.VisorHooks=VisorHooks;
+window.applyFilter=(name,value,context)=>VisorHooks.applyFilter(name,value,context);
+window.doAction=(name,context)=>VisorHooks.doAction(name,context);
+function loadProfilePlugin(){
+ if(!PROFILE)return Promise.resolve(false);
+ return new Promise(resolve=>{const sc=document.createElement('script');sc.src=`https://apantle.github.io/inventario-plugins/js/${encodeURIComponent(PROFILE)}.js`;sc.async=true;sc.onload=()=>resolve(true);sc.onerror=()=>resolve(false);document.head.appendChild(sc)});
+}
+const profilePluginReady=loadProfilePlugin();
+function pluginContextRows(rs){return rs.map(r=>Object.freeze({...r}))}
+function visibleRowsFor(sourceRows){
+ const clones=pluginContextRows(sourceRows),selected=VisorHooks.applyFilter('filterInventoryRows',Object.freeze(clones.slice()),Object.freeze({profile:PROFILE||'default'}));
+ if(!Array.isArray(selected))return sourceRows;
+ const keep=new Set(selected);return sourceRows.filter((_,i)=>keep.has(clones[i]));
+}
+function filteredPluginRows(){return visibleRowsFor(rows)}
+function hasMix(location,kind){
+ const g=byLoc.get(location);if(!g)return false;
+ const list=kind==='almacen'?[...g.alms]:[...g.ctas];if(list.length<2)return false;
+ const context=Object.freeze({profile:PROFILE||'default',location,kind,values:Object.freeze(list.slice()),rows:Object.freeze(pluginContextRows(g.rows))});
+ return VisorHooks.applyFilter('ignoreMixAlert',false,context)!==true;
+}
+// Los modos nativos siempre están disponibles; los plugins agregan modos mediante un hook.
+const builtinLocationModes=Object.freeze([
+ Object.freeze({value:'contiene',label:'Contiene',description:'contiene ',match:(u,t)=>u.includes(t)}),
+ Object.freeze({value:'empieza',label:'Empieza con',description:'empieza con ',match:(u,t)=>u.startsWith(t)}),
+ Object.freeze({value:'exacta',label:'Exacta',description:'= ',match:(u,t)=>u===t})
+]);
+let locationModes=builtinLocationModes;
+function initLocationModes(){
+ const offered=VisorHooks.applyFilter('locationMatchModes',builtinLocationModes,Object.freeze({profile:PROFILE||'default'}));
+ const seen=new Set(builtinLocationModes.map(x=>x.value));
+ const extra=[];
+ if(Array.isArray(offered)) for(const m of offered){
+  if(!m||typeof m.value!=='string'||!/^[a-z][a-z0-9_-]{0,39}$/.test(m.value)||seen.has(m.value)||typeof m.label!=='string'||!m.label.trim()||typeof m.description!=='string'||typeof m.match!=='function')continue;
+  seen.add(m.value);extra.push(Object.freeze({value:m.value,label:m.label,description:m.description,match:m.match}));
+ }
+ locationModes=Object.freeze([...builtinLocationModes,...extra]);
+ const select=$('#fModo');select.replaceChildren();
+ for(const mode of locationModes){const option=document.createElement('option');option.value=mode.value;option.textContent=mode.label;select.appendChild(option)}
+}
+function findLocationMode(value){return locationModes.find(mode=>mode.value===value)||locationModes[0]}
+function locationMatches(mode,location,term){try{return mode.match(location,term)===true}catch(e){console.error('Plugin location mode '+mode.value,e);return false}}
 const defaultF=()=>({ubic:'',modo:'contiene',sku:'',cta:'',alm:'',tipo:'',mAlm:false,mCta:false});
 const TIPO_LABEL={rack:'racks válidos',especial:'especiales',nodoc:'pasillo no documentado',dudosa:'dudosas'};
 
@@ -355,26 +408,28 @@ function toRows(arr){
 }
 function summarize(rs){return{rows:rs.length,pieces:rs.reduce((n,r)=>n+r.q,0),locations:new Set(rs.map(r=>r.u)).size,accounts:new Set(rs.map(r=>r.c)).size}}
 function localDate(){const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
-function previewLoad(arr,label){
+async function previewLoad(arr,label,generation=loadGeneration){
+  await profilePluginReady;
+  if(generation!==loadGeneration)return;
   const res=toRows(arr),msg=$('#loadMsg');
   if(res.error){msg.className='msg err';msg.textContent=res.error;return}
   if(!res.rows.length&&!res.bad.length){pendingLoad=null;renderLoadPreview();msg.className='msg err';msg.textContent='No encontré filas.';return}
-  pendingLoad={rows:res.rows,bad:res.bad,label,cutoff:''};msg.className='msg';msg.textContent='Revisa la vista previa.';renderLoadPreview();
+  const visibleRows=visibleRowsFor(res.rows);pendingLoad={rows:res.rows,visibleRows,bad:res.bad,label,cutoff:''};msg.className='msg';msg.textContent='Revisa la vista previa.';renderLoadPreview();VisorHooks.doAction('afterPreview',Object.freeze({profile:PROFILE||'default',label,summary:Object.freeze(summarize(visibleRows)),rejected:res.bad.length}));
 }
 function rejectedTSV(){return pendingLoad?['Registro\tCausa\tValores originales',...pendingLoad.bad.map(x=>[x.record,x.reasons.join('; '),x.values.join('\t')].join('\t'))].join('\n'):''}
 function renderLoadPreview(){
  const box=$('#loadPreview');if(!pendingLoad){box.hidden=true;box.innerHTML='';return}
- const n=summarize(pendingLoad.rows),old=summarize(rows),bad=pendingLoad.bad;
+ const n=summarize(pendingLoad.visibleRows||pendingLoad.rows),old=summarize(viewRows),bad=pendingLoad.bad;
  const stat=(v,l)=>`<div class="previewstat"><b>${nf(v)}</b><span>${l}</span></div>`;
  box.innerHTML=`<h2>Vista previa: ${esc(pendingLoad.label)}</h2><div class="msg">Nada cambiará hasta confirmar. ${bad.length?'Las filas rechazadas se omiten de esta carga.':''}</div>
  <div class="previewgrid">${stat(n.rows,'filas válidas')}${stat(bad.length,'filas rechazadas')}${stat(n.pieces,'piezas')}${stat(n.locations,'ubicaciones')}${stat(n.accounts,'cuentas')}</div>
  <div class="previewgrid"><div class="previewstat"><span>Actual: ${nf(old.rows)} filas · ${nf(old.pieces)} piezas · ${nf(old.locations)} ubicaciones · ${nf(old.accounts)} cuentas</span></div><div class="previewstat"><span>Quedaría: ${nf(n.rows)} filas · ${nf(n.pieces)} piezas · ${nf(n.locations)} ubicaciones · ${nf(n.accounts)} cuentas</span></div></div>
  <label>Fecha de corte del reporte (opcional; no es la fecha de carga)<input type="date" id="reportCutoff" value="${esc(pendingLoad.cutoff)}"></label>
  ${bad.length?`<div><h3>Rechazadas con causa (${nf(bad.length)})</h3><textarea id="rejectedText" readonly aria-label="Todas las filas rechazadas con sus causas" style="width:100%;min-height:150px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace"></textarea><button class="btn sm" id="copyRejected">Copiar lista</button></div>`:''}
- <div class="row"><button class="btn pri" id="confirmLoad" ${n.rows?'':'disabled'}>Confirmar reemplazo</button><button class="btn" id="cancelLoad">Cancelar</button></div>`;
+ <div class="row"><button class="btn pri" id="confirmLoad" ${pendingLoad.rows.length?'':'disabled'}>Confirmar reemplazo</button><button class="btn" id="cancelLoad">Cancelar</button></div>`;
  box.hidden=false;if(bad.length)$('#rejectedText').value=rejectedTSV();
  $('#reportCutoff').addEventListener('change',e=>{if(pendingLoad)pendingLoad.cutoff=/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)?e.target.value:''});
- $('#confirmLoad').addEventListener('click',commitPendingLoad);$('#cancelLoad').addEventListener('click',()=>{pendingLoad=null;renderLoadPreview();$('#loadMsg').className='msg';$('#loadMsg').textContent='Cancelado; se conservaron los datos anteriores.'});
+ $('#confirmLoad').addEventListener('click',commitPendingLoad);$('#cancelLoad').addEventListener('click',()=>{loadGeneration++;pendingLoad=null;renderLoadPreview();$('#loadMsg').className='msg';$('#loadMsg').textContent='Cancelado; se conservaron los datos anteriores.'});
  $('#copyRejected')?.addEventListener('click',()=>copy(rejectedTSV()));
 }
 function renderLoadUndo(){
@@ -401,7 +456,7 @@ function commitPendingLoad(){
  const data={...next,rows:c.rows.map(r=>[r.c,r.u,r.s,r.a,r.q]),backup:{saved:old}};
  if(!store.set(LS.d,data)){msg.className='msg err';msg.textContent='No se pudo guardar junto al respaldo. Se conservaron los datos anteriores; revisa el espacio disponible.';return}
  rows=c.rows;meta=next;index();loadUndo={saved:old};pendingLoad=null;renderLoadPreview();renderLoadUndo();F=defaultF();forced=null;limit=60;exp.clear();setInputs();renderAll(false);
- msg.className=c.bad.length?'msg err':'msg';msg.textContent=`Carga confirmada: ${nf(rows.length)} filas válidas, ${nf(c.bad.length)} rechazadas, ${nf(byLoc.size)} ubicaciones y ${nf(summarize(rows).pieces)} piezas.`;$('#loader').open=true;toast(msg.textContent);
+ msg.className=c.bad.length?'msg err':'msg';msg.textContent=`Carga confirmada: ${nf(rows.length)} filas válidas, ${nf(c.bad.length)} rechazadas; visibles ${nf(viewRows.length)} filas, ${nf(byLoc.size)} ubicaciones y ${nf(summarize(viewRows).pieces)} piezas.`;$('#loader').open=true;toast(msg.textContent);VisorHooks.doAction('afterImport',Object.freeze({profile:PROFILE||'default',label:meta.label,summary:Object.freeze(summarize(rows)),visible:Object.freeze(summarize(viewRows)),rejected:c.bad.length}));
 }
 
 /* ---------- Clasificación de ubicaciones (reglas de las notas del proyecto; ajustar aquí si cambian) ---------- */
@@ -438,8 +493,9 @@ function classify(u){
 }
 
 function index(){
+  viewRows=filteredPluginRows();
   byLoc=new Map(); bySku=new Map();
-  for(const r of rows){
+  for(const r of viewRows){
     let g=byLoc.get(r.u);
     if(!g){g={n:0,q:0,alms:new Set(),ctas:new Set(),rows:[],cls:classify(r.u)};byLoc.set(r.u,g)}
     g.n++; g.q+=r.q; g.alms.add(r.a); g.ctas.add(r.c); g.rows.push(r);
@@ -455,22 +511,22 @@ const terms=s=>String(s).split(/[,;\n]+/).map(U).filter(Boolean);
 
 function filtered(){
   const tu=terms(F.ubic), ts=terms(F.sku);
-  return rows.filter(r=>{
-    if(tu.length&&!tu.some(t=>F.modo==='empieza'?r.u.startsWith(t):F.modo==='exacta'?r.u===t:r.u.includes(t))) return false;
+  return viewRows.filter(r=>{
+    if(tu.length&&!tu.some(t=>locationMatches(findLocationMode(F.modo),r.u,t))) return false;
     if(ts.length&&!ts.some(t=>r.s.includes(t))) return false;
     if(F.cta&&r.c!==F.cta) return false;
     if(F.alm&&r.a!==F.alm) return false;
     const g=byLoc.get(r.u);
     if(F.tipo&&g.cls.t!==F.tipo) return false;
-    if(F.mAlm&&g.alms.size<2) return false;
-    if(F.mCta&&g.ctas.size<2) return false;
+    if(F.mAlm&&!hasMix(r.u,'almacen')) return false;
+    if(F.mCta&&!hasMix(r.u,'cuenta')) return false;
     return true;
   });
 }
 
 function describe(f){
   const p=[], tu=terms(f.ubic), ts=terms(f.sku);
-  if(tu.length) p.push('ubicación '+(f.modo==='empieza'?'empieza con ':f.modo==='exacta'?'= ':'contiene ')+tu.join(' | '));
+  if(tu.length) p.push('ubicación '+findLocationMode(f.modo).description+tu.join(' | '));
   if(ts.length) p.push('SKU contiene '+ts.join(' | '));
   if(f.cta) p.push('cuenta '+f.cta);
   if(f.alm) p.push('almacén '+f.alm);
@@ -529,12 +585,12 @@ function renderNoteBox(){
 function toast(t){const e=$('#toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2200)}
 
 function renderStatus(){
-  $('#status').textContent=rows.length?`${nf(rows.length)} filas · ${nf(byLoc.size)} ubicaciones · ${meta?.label==='ejemplo'?'DATOS DE EJEMPLO · ':''}corte ${meta?.cutoff||'no indicada'} · cargado ${fdate(meta?.ts)}`:'Sin datos cargados';
+  $('#status').textContent=rows.length?`${PROFILE?'Perfil '+PROFILE+' · ':''}${nf(viewRows.length)} filas visibles · ${nf(byLoc.size)} ubicaciones · ${String(meta?.label||'').startsWith('ejemplo')?'DATOS DE EJEMPLO · ':''}corte ${meta?.cutoff||'no indicada'} · cargado ${fdate(meta?.ts)}`:`${PROFILE?'Perfil '+PROFILE+' · ':''}Sin datos cargados`;
   if(!rows.length) $('#loader').open=true;
 }
 
 function renderChips(){
-  const ctas=[...new Set(rows.map(r=>r.c))].sort(), alms=[...new Set(rows.map(r=>r.a))].sort((a,b)=>a.localeCompare(b,'es'));
+  const ctas=[...new Set(viewRows.map(r=>r.c))].sort(), alms=[...new Set(viewRows.map(r=>r.a))].sort((a,b)=>a.localeCompare(b,'es'));
   const mk=(vals,key)=>['',...vals].map(v=>`<button class="btn sm ${F[key]===v?'on':''}" data-chip="${key}" data-v="${esc(v)}">${v===''?'Todas':esc(v)}</button>`).join(' ');
   $('#ctaChips').innerHTML=mk(ctas,'cta'); $('#almChips').innerHTML=mk(alms,'alm');
   const cnt={rack:0,especial:0,nodoc:0,dudosa:0}; for(const g of byLoc.values()) cnt[g.cls.t]++;
@@ -544,8 +600,8 @@ function renderChips(){
 
 function mixBadges(u){
   const g=byLoc.get(u), b=[];
-  if(g.alms.size>1) b.push(`<span class="badge warn">Mezcla almacenes: ${[...g.alms].map(esc).join(' · ')}</span>`);
-  if(g.ctas.size>1) b.push(`<span class="badge info">Dos cuentas (dos sistemas): ${[...g.ctas].map(esc).join(' + ')}</span>`);
+  if(hasMix(u,'almacen')) b.push(`<span class="badge warn">Mezcla almacenes: ${[...g.alms].map(esc).join(' · ')}</span>`);
+  if(hasMix(u,'cuenta')) b.push(`<span class="badge info">Dos cuentas (dos sistemas): ${[...g.ctas].map(esc).join(' + ')}</span>`);
   return b.join('');
 }
 
@@ -561,7 +617,7 @@ function rtags(u){
   if(c.t==='dudosa') t.push('<span class="rtag bad">dudosa</span>');
   else if(c.t==='nodoc') t.push('<span class="rtag warn">sin documentar</span>');
   else if(c.t==='especial') t.push('<span class="rtag">especial</span>');
-  if(g.alms.size>1) t.push('<span class="rtag warn">mezcla alm.</span>');
+  if(hasMix(u,'almacen')) t.push('<span class="rtag warn">mezcla alm.</span>');
   return t.join('');
 }
 const cmpAlm=(a,b)=>a.a.localeCompare(b.a,'es')||a.s.localeCompare(b.s,'es',{numeric:true})||a.c.localeCompare(b.c);
@@ -611,7 +667,7 @@ function renderResults(){
   }
   const gs=groupRows(fr), shown=gs.slice(0,limit);
   box.innerHTML=shown.map(g=>{
-    const full=byLoc.get(g.u), mix=full.alms.size>1||full.ctas.size>1, dud=full.cls.t==='dudosa';
+    const full=byLoc.get(g.u), mix=hasMix(g.u,'almacen')||hasMix(g.u,'cuenta'), dud=full.cls.t==='dudosa';
     const key='U|'+g.u, isExp=showAll||exp.has(key), hidden=full.n-g.rows.length;
     const list=isExp?full.rows.slice().sort(cmpAlm):g.rows;
     const nn=notas.filter(n=>n.tipo==='ubicacion'&&n.clave===g.u).length;
@@ -631,7 +687,7 @@ function buildReport(fr){
     let a=x.alm.get(r.a); if(!a){a={n:0,q:0,skus:new Set()};x.alm.set(r.a,a)}
     a.n++; a.q+=r.q; a.skus.add(r.s);
   }
-  for(const x of by.values()){ x.mixAlm=[...x.locs].filter(u=>byLoc.get(u).alms.size>1).length; x.dud=[...x.locs].filter(u=>byLoc.get(u).cls.t==='dudosa').length; }
+  for(const x of by.values()){ x.mixAlm=[...x.locs].filter(u=>hasMix(u,'almacen')).length; x.dud=[...x.locs].filter(u=>byLoc.get(u).cls.t==='dudosa').length; }
   return [...by.values()].sort((a,b)=>a.c.localeCompare(b.c));
 }
 const tsvOf=rs=>['Cuenta\tUbicación\tSKU\tAlmacén\tCantidad',...rs.slice().sort((a,b)=>a.u.localeCompare(b.u,'es',{numeric:true})||a.s.localeCompare(b.s,'es',{numeric:true})).map(r=>[r.c,r.u,r.s,r.a,r.q].join('\t'))].join('\n');
@@ -666,10 +722,10 @@ function renderObs(){
 }
 
 function renderAll(save=true){renderStatus();renderChips();renderNoteBox();renderResults();renderReport();renderObs();if(save)persist()}
-function renderFiltered(){limit=60;renderNoteBox();renderResults();renderReport();persist()}
+function renderFiltered(){limit=60;renderNoteBox();renderResults();renderReport();persist();const fr=filtered();VisorHooks.doAction('afterFilter',Object.freeze({profile:PROFILE||'default',filters:Object.freeze({...F}),rows:fr.length,locations:new Set(fr.map(r=>r.u)).size,pieces:fr.reduce((n,r)=>n+r.q,0)}))}
 
 function setInputs(){
-  $('#fUbic').value=F.ubic; $('#fModo').value=F.modo; $('#fSku').value=F.sku;
+  F.modo=findLocationMode(F.modo).value; $('#fUbic').value=F.ubic; $('#fModo').value=F.modo; $('#fSku').value=F.sku;
   $('#fmAlm').checked=F.mAlm; $('#fmCta').checked=F.mCta;
   $$('#tabs .btn').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   $$('[data-view]').forEach(b=>b.classList.toggle('on',b.dataset.view===view));
@@ -685,7 +741,7 @@ async function copy(text){
 }
 
 /* ---------- eventos ---------- */
-$('#btnLoad').addEventListener('click',()=>{pendingLoad=null;renderLoadPreview();loadGeneration++;const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} try{previewLoad(parseText(t),'pegado')}catch(err){$('#loadMsg').className='msg err';$('#loadMsg').textContent=err.message}});
+$('#btnLoad').addEventListener('click',async()=>{pendingLoad=null;renderLoadPreview();loadGeneration++;const t=$('#paste').value; if(!t.trim()){$('#loadMsg').className='msg err';$('#loadMsg').textContent='Pega primero las filas.';return} try{await previewLoad(parseText(t),'pegado')}catch(err){$('#loadMsg').className='msg err';$('#loadMsg').textContent=err.message}});
 $('#file').addEventListener('change',async e=>{
   const f=e.target.files[0]; if(!f) return;pendingLoad=null;renderLoadPreview();const generation=++loadGeneration;
   const msg=$('#loadMsg'); msg.className='msg'; msg.textContent='Leyendo archivo…';
@@ -695,12 +751,12 @@ $('#file').addEventListener('change',async e=>{
       let text;
       try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}
       catch(e){throw new Error('El archivo no está en UTF-8. Guárdalo como CSV UTF-8 y vuelve a intentarlo.')}
-      previewLoad(parseText(text),f.name);
+      await previewLoad(parseText(text),f.name,generation);
     }else{
       if(!window.XLSX) throw new Error('No se pudo cargar el lector de Excel; pega las filas en su lugar.');
       const wb=XLSX.read(bytes,{type:'array'});
       const name=wb.SheetNames.find(n=>/existencias/i.test(n))||wb.SheetNames[0];
-      previewLoad(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name);
+      await previewLoad(XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:false,defval:''}),f.name,generation);
     }
   }catch(err){if(generation===loadGeneration){msg.className='msg err';msg.textContent='Error al leer el archivo: '+err.message}}
   e.target.value='';
@@ -708,9 +764,12 @@ $('#file').addEventListener('change',async e=>{
 async function loadExample(){
   const msg=$('#loadMsg'), generation=++loadGeneration;
   try{
-    const r=await fetch('datos-ejemplo.csv'); if(!r.ok) throw new Error('HTTP '+r.status);
+    let r,label=PROFILE?'ejemplo perfil '+PROFILE:'ejemplo';
+    if(PROFILE){r=await fetch(`datos-ejemplo-${encodeURIComponent(PROFILE)}.csv`);if(r.status===404){r=await fetch('datos-ejemplo.csv');label='ejemplo general (fallback de perfil '+PROFILE+')'}}
+    else r=await fetch('datos-ejemplo.csv');
+    if(!r.ok) throw new Error('HTTP '+r.status);
     const text=await r.text(); if(generation!==loadGeneration) return;
-    previewLoad(parseText(text),'ejemplo');
+    await previewLoad(parseText(text),label,generation);
   }catch(err){if(generation===loadGeneration){msg.className='msg err';msg.textContent='No se pudieron cargar los datos de ejemplo: '+err.message}}
 }
 $('#btnExample').addEventListener('click',()=>{pendingLoad=null;renderLoadPreview();loadExample()});
@@ -726,7 +785,7 @@ const tourSteps=[
  {title:'7 de 10 · Leer y explorar resultados',target:'#results',tab:'inv',text:'Abre una ubicación para ver el detalle. Cambia entre vista por ubicación, por SKU y tabla plana; una observación puede quedar ligada a una ubicación o a una búsqueda.'},
  {title:'8 de 10 · Reportes por cuenta',target:'#tabs',tab:'rep',text:'Abre «Reportes por cuenta» para ver filas, piezas, SKU, ubicaciones y almacenes del filtro actual. Puedes copiar el resumen o las filas para Excel.'},
  {title:'9 de 10 · Observaciones',target:'#p-obs',tab:'obs',text:'Las notas se guardan solo en este navegador. Puedes buscarlas y copiar todas como JSON para respaldarlas. Haz una copia antes de limpiar datos del navegador o cambiar de dispositivo.'},
- {title:'10 de 10 · Corte y privacidad',target:'#btnWipeAll',tab:'inv',text:'La fecha de corte se captura en la vista previa y se muestra por separado de cuándo se cargó. El inventario no se sube, pero quien use este mismo perfil del navegador podría verlo. El botón destacado borra los datos locales del app en este navegador; no borra copias en otros dispositivos.',tip:'El CSV público de ejemplo conserva ubicaciones y cantidades reales; no lo consideres anónimo.'}
+ {title:'10 de 10 · Corte y privacidad',target:'#btnWipeAll',tab:'inv',text:'La fecha de corte se captura en la vista previa y se muestra por separado de cuándo se cargó. El inventario no se sube, pero quien use este mismo perfil del navegador podría verlo. El botón destacado borra los datos locales del app en este navegador; no borra copias en otros dispositivos.',tip:'El CSV público de ejemplo fue alterado deliberadamente para reducir la información real. Si cambia, revisa su alcance antes de publicarlo.'}
 ];
 let tourIndex=0,tourReturnTab='inv',tourLoaderOpen=true;
 function tourRender(){
@@ -746,14 +805,15 @@ document.addEventListener('keydown',e=>{if(!document.getElementById('tourCard'))
 // Incrementa al borrar para ignorar lecturas de archivos o ejemplos aún en curso.
 let loadGeneration=0;
 $('#btnWipeAll').addEventListener('click',()=>{
-  if(!confirm('Se borrarán de este navegador el inventario, todas las observaciones y los filtros guardados del app. No se pueden recuperar. Cierra las otras pestañas del visor antes de continuar. ¿Quieres borrarlos?')) return;
+  if(!confirm(`Se borrarán del app en este navegador el inventario, todas las observaciones y los filtros del perfil ${PROFILE||'base'}. No se pueden recuperar. Cierra las otras pestañas del visor antes de continuar. ¿Quieres borrarlos?`)) return;
   loadGeneration++;pendingLoad=null;loadUndo=null;renderLoadPreview();renderLoadUndo();
   let ok=true;
   try{
     // No usar localStorage.clear(): el dominio puede alojar otras aplicaciones.
     const legacy=new Set(['inv.datos.v1','inv.notas.v1','inv.filtros.v1']);
+    const ownPrefix=PROFILE?`visorinv.perfil.${PROFILE}.`:'visorinv.';
     const keys=Array.from({length:localStorage.length},(_,i)=>localStorage.key(i))
-      .filter(k=>k&&(k.startsWith('visorinv.')||legacy.has(k)));
+      .filter(k=>k&&(PROFILE?k.startsWith(ownPrefix):k.startsWith('visorinv.')&&!k.startsWith('visorinv.perfil.')||legacy.has(k)));
     for(const k of keys){try{localStorage.removeItem(k)}catch(e){ok=false}}
   }catch(e){ok=false}
   rows=[];meta=null;notas=[];F=defaultF();tab='inv';view='ubic';limit=60;forced=null;
@@ -832,6 +892,8 @@ $('#undoClose').addEventListener('click',()=>{undo=null;$('#undoBar').hidden=tru
 /* ---------- arranque ---------- */
 function boot(d){
   d=d||{};
+  if(INVALID_PROFILE){$('#status').textContent='Perfil inválido en la URL';$('#loadMsg').className='msg err';$('#loadMsg').textContent='Usa solo letras, números, guion o guion bajo en ?perfil=... (máximo 40 caracteres).';$$('button,input,select,textarea').forEach(e=>e.disabled=true);return;}
+  initLocationModes();
   const saved=store.get(LS.d);
   if(saved&&Array.isArray(saved.rows)){rows=saved.rows.map(([c,u,s,a,q])=>({c,u,s,a,q}));meta={ts:saved.ts,label:saved.label,cutoff:saved.cutoff||null};if(saved.backup&&Object.prototype.hasOwnProperty.call(saved.backup,'saved'))loadUndo={saved:saved.backup.saved}}
   index();
@@ -840,10 +902,11 @@ function boot(d){
   F={...defaultF(),...(d.F||sf.F||{})}; tab=d.tab||sf.tab||'inv'; view=d.view||sf.view||'ubic'; drafts=d.drafts||{}; showAll=!!(d.showAll??sf.showAll); skuSort=d.skuSort||sf.skuSort||'az';
   if(rows.length) $('#loader').open=false;
   setInputs(); renderAll(false);renderLoadUndo();
+  VisorHooks.doAction('afterLoad',Object.freeze({profile:PROFILE||'default',rows:viewRows.length,locations:byLoc.size}));
 }
 const hot=window.claude?.hot;
 try{hot?.snapshot?.(()=>({F,tab,view,drafts,showAll,skuSort}))}catch(e){}
-hot?.ready?hot.ready(boot):boot(hot?.data??{});
+profilePluginReady.then(()=>hot?.ready?hot.ready(boot):boot(hot?.data??{}));
 })();
 </script>
 <script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}</script>

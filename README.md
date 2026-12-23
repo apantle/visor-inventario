@@ -9,6 +9,7 @@ Página estática (HTML + JavaScript, sin servidor ni compilación) para consult
 - Los datos y las observaciones se guardan solo en el navegador del dispositivo.
 - La importación muestra una vista previa, rechazos con causa y conserva el respaldo anterior hasta aceptar o deshacer el reemplazo.
 - Se puede registrar la fecha de corte del reporte, separada de la fecha de carga.
+- Perfiles opcionales por URL, con datos y almacenamiento local separados por perfil; plugins JS cargados solo cuando se pide un perfil.
 
 ## Contenido
 
@@ -35,7 +36,7 @@ El inventario y las observaciones se guardan localmente en el navegador; no se s
 - Los SKU conservan su familia (lo que va antes del guión) y el resto se cifró con una clave privada. El cifrado es consistente: un mismo color o característica se ve igual en todos los SKU, sin revelar cuál es.
 - Las ubicaciones, los almacenes y las cantidades son reales.
 
-Esto reduce la exposición casual, pero no es anonimato: quien conozca el inventario podría reconocer artículos por sus cantidades y ubicaciones. GitHub Pages es público; con un repositorio público cualquiera puede descargar el CSV. Si no quieres publicarlo, bórralo: la herramienta arranca vacía y pide cargar el reporte.
+Esto reduce la exposición casual, pero no es anonimato: quien conozca el inventario podría reconocer artículos por sus cantidades y ubicaciones. GitHub Pages es público; con un repositorio público cualquiera puede descargar el CSV. El responsable del proyecto confirma que el archivo fue alterado deliberadamente para reducir la información real y decide conservarlo como ejemplo.
 
 La clave, el script de cifrado y la tabla de equivalencias no van en este paquete y no deben subirse al repositorio.
 
@@ -46,6 +47,65 @@ El reporte que cargues en la página no se sube a ningún lado: se queda en tu n
 1. Crea un repositorio y sube todos estos archivos a la raíz.
 2. En el repositorio: Settings → Pages → Source: «Deploy from a branch», rama `main`, carpeta `/ (root)`.
 3. Espera uno o dos minutos y abre la URL que aparece (`https://usuario.github.io/repositorio/`).
+
+
+## Perfiles y plugins
+
+La URL `?perfil=alpha` activa el perfil `alpha` (nombres admitidos: letras, números, guion y guion bajo, hasta 40 caracteres). Al pulsar «Cargar datos de ejemplo», el visor intenta primero `datos-ejemplo-alpha.csv` junto a la aplicación. **Solo si el servidor responde 404** usa `datos-ejemplo.csv`; los errores de red u otros códigos HTTP se muestran como error. El nombre del archivo de origen aparece en la vista previa. Pegar o subir un reporte sigue funcionando normalmente.
+
+Cada perfil conserva inventario, respaldo de carga, observaciones y filtros en claves locales separadas. El perfil base sin parámetro sigue usando las claves actuales. «Borrar datos locales del app» borra únicamente las claves del perfil activo; borrar el perfil base no borra perfiles con nombre y viceversa.
+
+Si existe el archivo del plugin, el visor intenta cargar `https://apantle.github.io/inventario-plugins/js/alpha.js`. Se omite esa petición cuando no se especifica `perfil`. El plugin se carga antes de inicializar el visor y de procesar vistas previas para ese perfil. El repositorio del plugin y el despliegue deben estar controlados por el responsable del proyecto: JavaScript cargado por la página tiene permisos de la página y puede acceder a su almacenamiento local. Si el plugin no se encuentra o no carga, la página ignora silenciosamente esa ausencia: los hooks quedan inactivos y el visor continúa sin aplicar reglas del plugin. Las reglas de visibilidad no son un mecanismo de seguridad ni de control de acceso: si deben ser obligatorias, no se debe distribuir el inventario completo a ese navegador.
+
+### API y contrato de hooks
+
+El plugin accede a `window.VisorHooks.addFilter(nombre, fn)` y `addAction(nombre, fn)`. `window.VisorHooks.applyFilter(nombre, valor, contexto)` y el alias global `window.applyFilter(...)` ejecutan filtros registrados; `window.VisorHooks.doAction(nombre, contexto)` y `window.doAction(...)` ejecutan acciones.
+
+Reglas comunes: los objetos y arreglos de entrada se entregan congelados como solo lectura; las filas son copias, no las filas internas del visor. Un filtro que devuelve `undefined` conserva el valor que recibió; una excepción queda aislada y no detiene la aplicación. Un filtro debe devolver el tipo esperado. En particular, resultados de `filterInventoryRows` solo pueden ser un subconjunto de los mismos objetos recibidos: no se aceptan filas nuevas. Si el resultado no es válido se conserva el valor anterior. En `ignoreMixAlert` solo se aceptan valores booleanos. Si un modo guardado ya no está disponible, se usa «Contiene». Si `match` falla, esa fila no coincide y el visor continúa. Las acciones son notificaciones: sus errores tampoco bloquean el visor. Ningún hook añade diagnósticos a la interfaz.
+
+| Hook | Tipo y momento | Entrada | Salida/efecto |
+|---|---|---|---|
+| `filterInventoryRows` | Filtro; al construir las filas visibles al cargar o previsualizar | `(rows, { profile })`; filas clonadas/congeladas y arreglo congelado | Subconjunto de esas mismas filas; no altera ni elimina el inventario original |
+| `locationMatchModes` | Filtro; una vez, al inicializar el perfil, antes de restaurar filtros | `(modes, { profile })`; arreglo congelado de modos nativos | Arreglo con los modos adicionales `{ value, label, description, match(location, term) }`; cadenas de ubicación y término ya normalizadas. El valor debe ser único, minúsculo y usar letras, números, guiones o guion bajo. `match` devuelve booleano. No se pueden modificar ni sustituir los modos nativos |
+| `ignoreMixAlert` | Filtro; al evaluar una mezcla de una ubicación | `(false, { profile, location, kind, values, rows })`; arreglos y filas congelados | `true` solo suprime alerta/filtro de mezcla; `false` o `undefined` la conserva. `kind`: `almacen` o `cuenta` |
+| `afterLoad` | Acción; al inicializar el perfil | `{ profile, rows, locations }` | Notificación; `rows` y `locations` cuentan filas/ubicaciones visibles |
+| `afterPreview` | Acción; después de construir la vista previa | `{ profile, label, summary, rejected }` | Notificación; `summary` incluye `rows`, `pieces`, `locations`, `accounts`, sobre filas visibles |
+| `afterImport` | Acción; tras confirmar la importación | `{ profile, label, summary, visible, rejected }` | Notificación; `summary` describe todas las filas originales aceptadas y `visible` el resultado después de filtros |
+| `afterFilter` | Acción; al terminar de redibujar el filtro | `{ profile, filters, rows, locations, pieces }` | Notificación de cantidades resultantes; `filters` es una copia congelada |
+
+Ejemplo mínimo para el repositorio del plugin:
+
+```js
+// js/alpha.js — reglas del perfil alpha; sin panel de diagnóstico en la interfaz.
+window.VisorHooks.addFilter('filterInventoryRows', (rows, { profile }) => {
+  if (profile !== 'alpha') return rows;
+  return rows.filter(row => !row.u.startsWith('ZZ'));
+});
+
+window.VisorHooks.addFilter('ignoreMixAlert', (ignore, { location, kind }) =>
+  ignore || (kind === 'almacen' && location === 'MA01A1')
+);
+
+window.VisorHooks.addAction('afterImport', ({ profile, summary }) => {
+  console.log('Carga procesada', profile, summary.rows);
+});
+
+// Ejemplo de hooks propios que el plugin puede ejecutar explícitamente:
+window.VisorHooks.addFilter('plugin:etiqueta', value => value.toUpperCase());
+window.VisorHooks.addAction('plugin:listo', ({ label }) => console.log(label));
+const label = window.applyFilter('plugin:etiqueta', 'listo', {});
+window.doAction('plugin:listo', { label });
+```
+
+La prueba de integración (`tests-integration-no-plugin.py`) cubre el visor sin cargar plugins específicos. Instala la dependencia y ejecútala así:
+
+```sh
+python -m pip install -r requirements-test.txt
+python tests-integration-no-plugin.py
+```
+
+El arnés usa QuickJS y un DOM simulado; no sustituye una prueba end-to-end en navegador. Pruebas propias de cada plugin, incluyendo sus reglas concretas, pertenecen a su repositorio.
+
 
 ## Uso en el iPad, también sin internet
 
