@@ -280,7 +280,7 @@ window.applyPlugin=(name,value,context)=>VisorHooks.applyPlugin(name,value,conte
 window.doAction=(name,context)=>VisorHooks.doAction(name,context);
 function loadProfilePlugin(){
  if(!PROFILE)return Promise.resolve(false);
- return new Promise(resolve=>{const sc=document.createElement('script');sc.src=`https://apantle.github.io/inventario-plugins/js/${encodeURIComponent(PROFILE)}.js`;sc.async=true;sc.onload=()=>resolve(true);sc.onerror=()=>{console.info('No hay plugin para el perfil '+PROFILE);resolve(false)};document.head.appendChild(sc)});
+ return new Promise(resolve=>{const sc=document.createElement('script');sc.src=`https://apantle.github.io/inventario-plugins/js/${encodeURIComponent(PROFILE)}.js`;sc.async=true;sc.onload=()=>resolve(true);sc.onerror=()=>resolve(false);document.head.appendChild(sc)});
 }
 const profilePluginReady=loadProfilePlugin();
 function pluginContextRows(rs){return rs.map(r=>Object.freeze({...r}))}

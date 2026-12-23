@@ -55,7 +55,7 @@ La URL `?perfil=alpha` activa el perfil `alpha` (nombres admitidos: letras, núm
 
 Cada perfil conserva inventario, respaldo de carga, observaciones y filtros en claves locales separadas. El perfil base sin parámetro sigue usando las claves actuales. «Borrar datos locales del app» borra únicamente las claves del perfil activo; borrar el perfil base no borra perfiles con nombre y viceversa.
 
-Si existe el archivo del plugin, el visor intenta cargar `https://apantle.github.io/inventario-plugins/js/alpha.js`. Se omite esa petición cuando no se especifica `perfil`. El plugin se carga antes de inicializar el visor y de procesar vistas previas para ese perfil. El repositorio del plugin y el despliegue deben estar controlados por el responsable del proyecto: JavaScript cargado por la página tiene permisos de la página y puede acceder a su almacenamiento local. Si el plugin no se encuentra o no carga, los hooks quedan inactivos y el visor continúa sin aplicar sus reglas. Las reglas de visibilidad no son un mecanismo de seguridad ni de control de acceso: si deben ser obligatorias, no se debe distribuir el inventario completo a ese navegador.
+Si existe el archivo del plugin, el visor intenta cargar `https://apantle.github.io/inventario-plugins/js/alpha.js`. Se omite esa petición cuando no se especifica `perfil`. El plugin se carga antes de inicializar el visor y de procesar vistas previas para ese perfil. El repositorio del plugin y el despliegue deben estar controlados por el responsable del proyecto: JavaScript cargado por la página tiene permisos de la página y puede acceder a su almacenamiento local. Si el plugin no se encuentra o no carga, la página ignora silenciosamente esa ausencia: los hooks quedan inactivos y el visor continúa sin aplicar reglas del plugin. Las reglas de visibilidad no son un mecanismo de seguridad ni de control de acceso: si deben ser obligatorias, no se debe distribuir el inventario completo a ese navegador.
 
 API de hooks disponible para el plugin como `window.VisorHooks.addFilter(name, fn)` y `addAction(name, fn)`. Los aliases `window.applyPlugin(name, value, context)` y `window.doAction(name, context)` ejecutan filtros y acciones registrados. Hooks previstos/implementados:
 
@@ -67,6 +67,18 @@ API de hooks disponible para el plugin como `window.VisorHooks.addFilter(name, f
 - `afterFilter` — acción al terminar un filtrado; contexto con perfil, filtros activos y totales visibles.
 
 Los hooks no añaden controles de diagnóstico a la interfaz. La configuración/explicación de reglas vive en el código y la documentación del plugin.
+
+### Prueba de integración sin plugin desplegado
+
+El archivo `tests-integration-no-plugin.py` prueba el flujo con el plugin ausente usando un DOM simulado, sin cargar código de plugins. Desde la raíz del proyecto:
+
+```sh
+python -m pip install quickjs-ng
+python tests-integration-no-plugin.py
+```
+
+Esta prueba no sustituye la validación en un navegador real. Las pruebas específicas del comportamiento de cada plugin pertenecen a su propio repositorio.
+
 
 ## Uso en el iPad, también sin internet
 
