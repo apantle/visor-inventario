@@ -9,6 +9,7 @@ Página estática (HTML + JavaScript, sin servidor ni compilación) para consult
 - Los datos y las observaciones se guardan solo en el navegador del dispositivo.
 - La importación muestra una vista previa, rechazos con causa y conserva el respaldo anterior hasta aceptar o deshacer el reemplazo.
 - Se puede registrar la fecha de corte del reporte, separada de la fecha de carga.
+- Perfiles opcionales por URL, con datos y almacenamiento local separados por perfil; plugins JS cargados solo cuando se pide un perfil.
 
 ## Contenido
 
@@ -35,7 +36,7 @@ El inventario y las observaciones se guardan localmente en el navegador; no se s
 - Los SKU conservan su familia (lo que va antes del guión) y el resto se cifró con una clave privada. El cifrado es consistente: un mismo color o característica se ve igual en todos los SKU, sin revelar cuál es.
 - Las ubicaciones, los almacenes y las cantidades son reales.
 
-Esto reduce la exposición casual, pero no es anonimato: quien conozca el inventario podría reconocer artículos por sus cantidades y ubicaciones. GitHub Pages es público; con un repositorio público cualquiera puede descargar el CSV. Si no quieres publicarlo, bórralo: la herramienta arranca vacía y pide cargar el reporte.
+Esto reduce la exposición casual, pero no es anonimato: quien conozca el inventario podría reconocer artículos por sus cantidades y ubicaciones. GitHub Pages es público; con un repositorio público cualquiera puede descargar el CSV. El responsable del proyecto confirma que el archivo fue alterado deliberadamente para reducir la información real y decide conservarlo como ejemplo.
 
 La clave, el script de cifrado y la tabla de equivalencias no van en este paquete y no deben subirse al repositorio.
 
@@ -46,6 +47,26 @@ El reporte que cargues en la página no se sube a ningún lado: se queda en tu n
 1. Crea un repositorio y sube todos estos archivos a la raíz.
 2. En el repositorio: Settings → Pages → Source: «Deploy from a branch», rama `main`, carpeta `/ (root)`.
 3. Espera uno o dos minutos y abre la URL que aparece (`https://usuario.github.io/repositorio/`).
+
+
+## Perfiles y plugins
+
+La URL `?perfil=alpha` activa el perfil `alpha` (nombres admitidos: letras, números, guion y guion bajo, hasta 40 caracteres). Al pulsar «Cargar datos de ejemplo», el visor intenta primero `datos-ejemplo-alpha.csv` junto a la aplicación. **Solo si el servidor responde 404** usa `datos-ejemplo.csv`; los errores de red u otros códigos HTTP se muestran como error. El nombre del archivo de origen aparece en la vista previa. Pegar o subir un reporte sigue funcionando normalmente.
+
+Cada perfil conserva inventario, respaldo de carga, observaciones y filtros en claves locales separadas. El perfil base sin parámetro sigue usando las claves actuales. «Borrar datos locales del app» borra únicamente las claves del perfil activo; borrar el perfil base no borra perfiles con nombre y viceversa.
+
+Si existe el archivo del plugin, el visor intenta cargar `https://apantle.github.io/inventario-plugins/js/alpha.js`. Se omite esa petición cuando no se especifica `perfil`. El plugin se carga antes de inicializar el visor y de procesar vistas previas para ese perfil. El repositorio del plugin y el despliegue deben estar controlados por el responsable del proyecto: JavaScript cargado por la página tiene permisos de la página y puede acceder a su almacenamiento local. Si el plugin no se encuentra o no carga, los hooks quedan inactivos y el visor continúa sin aplicar sus reglas. Las reglas de visibilidad no son un mecanismo de seguridad ni de control de acceso: si deben ser obligatorias, no se debe distribuir el inventario completo a ese navegador.
+
+API de hooks disponible para el plugin como `window.VisorHooks.addFilter(name, fn)` y `addAction(name, fn)`. Los aliases `window.applyPlugin(name, value, context)` y `window.doAction(name, context)` ejecutan filtros y acciones registrados. Hooks previstos/implementados:
+
+- `filterInventoryRows` — filtro: recibe copias de solo lectura de las filas y `{profile}`; devuelve un subconjunto de esos mismos objetos para definir qué filas son visibles. Las filas fuente no se cambian y siguen guardadas, de modo que ocultarlas es presentación, no borrado.
+- `ignoreMixAlert` — filtro: recibe valor inicial `false` y contexto `{profile, location, kind, values, rows}`. Devuelve `true` para suprimir la alerta de mezcla en esa ubicación y tipo (`almacen` o `cuenta`). Suprime la señal y el filtro de mezcla correspondiente, no borra ni reescribe filas.
+- `afterLoad` — acción al inicializar datos del perfil; contexto con perfil, filas y ubicaciones visibles.
+- `afterPreview` — acción tras construir la vista previa; contexto con perfil, origen, resumen visible y número de rechazadas.
+- `afterImport` — acción después de confirmar la carga; contexto con resumen original y visible, origen y rechazadas.
+- `afterFilter` — acción al terminar un filtrado; contexto con perfil, filtros activos y totales visibles.
+
+Los hooks no añaden controles de diagnóstico a la interfaz. La configuración/explicación de reglas vive en el código y la documentación del plugin.
 
 ## Uso en el iPad, también sin internet
 
